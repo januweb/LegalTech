@@ -15,7 +15,6 @@ export const INITIAL_COMPLAINT_FORM = {
   supporting_documents_exist: null,
   contacted_opposite_party: null,
   opposite_party_response: "",
-  voice_transcription_confirmed: false,
   information_confirmed: false,
 };
 
@@ -42,11 +41,10 @@ export const EVIDENCE_TYPES = [
 export const COMPLAINT_COPY = {
   en: {
     steps: ["Complaint details", "People & parties", "Evidence", "Legal review", "Generate & submit"],
-    speakQuestion: "Speak question",
     complaintDetails: "Complaint details", detailsHelp: "Provide the main facts. Incident date and location are optional.",
     title: "Complaint title", titlePlaceholder: "A short title for your matter", category: "Complaint category",
     chooseCategory: "Select a category", description: "Complaint description",
-    descriptionPlaceholder: "Describe the events, when they happened, and what outcome you are seeking.",
+    descriptionPlaceholder: "Describe the events, when they happened and what outcome you are seeking.",
     incidentDate: "Date of incident", optional: "optional", location: "Location of incident",
     complaintLanguage: "Complaint language", parties: "People & parties",
     partiesHelp: "Enter names and contact details you know. Do not guess missing information.",
@@ -54,17 +52,14 @@ export const COMPLAINT_COPY = {
     oppositeAddress: "Opposite party contact / address", witnesses: "Do witnesses exist?", witnessDetails: "Witness details",
     yesNo: "Select yes or no", yes: "Yes", no: "No", evidence: "Evidence", evidenceHelp: "Choose evidence types and securely attach supporting documents.",
     evidenceTypes: "Evidence types", supportingDocs: "Do supporting documents exist?",
-    chooseFiles: "Choose evidence files", uploading: "Uploading…", fileHelp: "PDF, JPG, PNG, WEBP, MP4, WEBM, or TXT. Up to 10 files total; 15 MB per file.",
+    chooseFiles: "Choose evidence files", uploading: "Uploading…", fileHelp: "PDF, JPG, PNG, WEBP, MP4, WEBM or TXT. Up to 10 files total; 15 MB per file.",
     remove: "Remove", contacted: "Have you contacted the opposite party?", response: "What response did they give?",
-    review: "Legal review", reviewHelp: "Review the information, NLP facts, and AI suggestions separately. AI output is not source-verified.",
+    review: "Legal review", reviewHelp: "Review the information, NLP facts and AI suggestions separately. AI output is not source-verified.",
     providedInfo: "Information you provided", retryReview: "Run / retry review", reviewing: "Reviewing…",
     generateSubmit: "Generate & submit", finalHelp: "Review your final complaint and supporting documents.",
     confirmation: "I reviewed the information above and confirm that it reflects what I intend to submit.",
     generatePdf: "Generate PDF preview", regeneratePdf: "Regenerate final PDF", generatingPdf: "Generating PDF…",
     downloadPdf: "Download PDF", submit: "Submit complaint", submitting: "Submitting…", back: "Back", continue: "Continue",
-    speechVoicesLoading: "Speech voices are still loading or unavailable. Try again shortly.",
-    speechVoiceMissing: "No installed speech voice is available for this language.",
-    speechPlaybackFailed: "The browser could not speak this question.",
     reviewFailure: "Legal review could not be completed.",
     reviewLoading: "Preparing AI suggestions and a legal-information summary...",
     witnessPlaceholder: "Names or relevant details you know",
@@ -72,11 +67,10 @@ export const COMPLAINT_COPY = {
     englishOnlyError: "Enter form values in English.",
     uploadCount: "No more than 10 evidence files may be attached.",
     uploadSize: "Each evidence file must be 15 MB or smaller.",
-    uploadType: "Choose PDF, JPG, PNG, WEBP, MP4, WEBM, or TXT files.",
+    uploadType: "Choose PDF, JPG, PNG, WEBP, MP4, WEBM or TXT files.",
   },
   hi: {
     steps: ["शिकायत का विवरण", "लोग और पक्ष", "साक्ष्य", "कानूनी समीक्षा", "तैयार करें और जमा करें"],
-    speakQuestion: "प्रश्न सुनें",
     complaintDetails: "शिकायत का विवरण", detailsHelp: "मुख्य तथ्य दें। घटना की तारीख और स्थान वैकल्पिक हैं।",
     title: "शिकायत का शीर्षक", titlePlaceholder: "मामले का छोटा शीर्षक", category: "शिकायत की श्रेणी",
     chooseCategory: "श्रेणी चुनें", description: "शिकायत का विवरण",
@@ -96,9 +90,6 @@ export const COMPLAINT_COPY = {
     confirmation: "मैंने ऊपर दी जानकारी की समीक्षा की है और यह मेरे इच्छित विवरण को दर्शाती है।",
     generatePdf: "PDF पूर्वावलोकन बनाएँ", regeneratePdf: "अंतिम PDF फिर बनाएँ", generatingPdf: "PDF बन रही है…",
     downloadPdf: "PDF डाउनलोड करें", submit: "शिकायत जमा करें", submitting: "जमा हो रही है…", back: "वापस", continue: "आगे बढ़ें",
-    speechVoicesLoading: "स्पीच वॉइस लोड हो रही हैं या उपलब्ध नहीं हैं। थोड़ी देर बाद फिर प्रयास करें।",
-    speechVoiceMissing: "इस भाषा के लिए कोई इंस्टॉल की गई स्पीच वॉइस उपलब्ध नहीं है।",
-    speechPlaybackFailed: "ब्राउज़र यह प्रश्न बोल नहीं सका।",
     reviewFailure: "कानूनी समीक्षा पूरी नहीं हो सकी।",
     reviewLoading: "AI सुझाव और कानूनी जानकारी का सारांश तैयार हो रहा है।",
     witnessPlaceholder: "ज्ञात नाम या संबंधित विवरण",
@@ -109,7 +100,6 @@ export const COMPLAINT_COPY = {
   },
   kn: {
     steps: ["ದೂರಿನ ವಿವರಗಳು", "ವ್ಯಕ್ತಿಗಳು ಮತ್ತು ಪಕ್ಷಗಳು", "ಸಾಕ್ಷ್ಯ", "ಕಾನೂನು ಪರಿಶೀಲನೆ", "ರಚಿಸಿ ಮತ್ತು ಸಲ್ಲಿಸಿ"],
-    speakQuestion: "ಪ್ರಶ್ನೆಯನ್ನು ಕೇಳಿ",
     complaintDetails: "ದೂರಿನ ವಿವರಗಳು", detailsHelp: "ಮುಖ್ಯ ಸಂಗತಿಗಳನ್ನು ನೀಡಿ. ಘಟನೆಯ ದಿನಾಂಕ ಮತ್ತು ಸ್ಥಳ ಐಚ್ಛಿಕ.",
     title: "ದೂರಿನ ಶೀರ್ಷಿಕೆ", titlePlaceholder: "ಪ್ರಕರಣದ ಚಿಕ್ಕ ಶೀರ್ಷಿಕೆ", category: "ದೂರಿನ ವರ್ಗ",
     chooseCategory: "ವರ್ಗವನ್ನು ಆಯ್ಕೆಮಾಡಿ", description: "ದೂರಿನ ವಿವರಣೆ",
@@ -129,9 +119,6 @@ export const COMPLAINT_COPY = {
     confirmation: "ಮೇಲಿನ ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿದ್ದೇನೆ ಮತ್ತು ಅದು ನಾನು ಸಲ್ಲಿಸಲು ಉದ್ದೇಶಿಸಿದ ವಿವರಗಳನ್ನು ಪ್ರತಿಬಿಂಬಿಸುತ್ತದೆ.",
     generatePdf: "PDF ಪೂರ್ವವೀಕ್ಷಣೆ ರಚಿಸಿ", regeneratePdf: "ಅಂತಿಮ PDF ಮರುರಚಿಸಿ", generatingPdf: "PDF ರಚಿಸಲಾಗುತ್ತಿದೆ…",
     downloadPdf: "PDF ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ", submit: "ದೂರನ್ನು ಸಲ್ಲಿಸಿ", submitting: "ಸಲ್ಲಿಸಲಾಗುತ್ತಿದೆ…", back: "ಹಿಂದೆ", continue: "ಮುಂದುವರಿಸಿ",
-    speechVoicesLoading: "ಧ್ವನಿ ಆಯ್ಕೆಗಳು ಲೋಡ್ ಆಗುತ್ತಿವೆ ಅಥವಾ ಲಭ್ಯವಿಲ್ಲ. ಸ್ವಲ್ಪ ಸಮಯದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
-    speechVoiceMissing: "ಈ ಭಾಷೆಗೆ ಸ್ಥಾಪಿತ ಧ್ವನಿ ಲಭ್ಯವಿಲ್ಲ.",
-    speechPlaybackFailed: "ಬ್ರೌಸರ್ ಈ ಪ್ರಶ್ನೆಯನ್ನು ಓದಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
     reviewFailure: "ಕಾನೂನು ಪರಿಶೀಲನೆ ಪೂರ್ಣಗೊಳ್ಳಲಿಲ್ಲ.",
     reviewLoading: "AI ಸಲಹೆಗಳು ಮತ್ತು ಕಾನೂನು ಮಾಹಿತಿ ಸಾರಾಂಶ ಸಿದ್ಧಪಡಿಸಲಾಗುತ್ತಿದೆ.",
     witnessPlaceholder: "ನಿಮಗೆ ತಿಳಿದಿರುವ ಹೆಸರುಗಳು ಅಥವಾ ಸಂಬಂಧಿತ ವಿವರಗಳು",
@@ -142,7 +129,6 @@ export const COMPLAINT_COPY = {
   },
   ta: {
     steps: ["புகார் விவரங்கள்", "நபர்கள் மற்றும் தரப்புகள்", "ஆதாரம்", "சட்ட ஆய்வு", "உருவாக்கி சமர்ப்பிக்கவும்"],
-    speakQuestion: "கேள்வியைச் சொல்லுங்கள்",
     complaintDetails: "புகார் விவரங்கள்", detailsHelp: "முக்கிய உண்மைகளைத் தரவும். சம்பவத் தேதி மற்றும் இடம் விருப்பத்தேர்வு.",
     title: "புகார் தலைப்பு", titlePlaceholder: "வழக்கிற்கான சுருக்கமான தலைப்பு", category: "புகார் வகை",
     chooseCategory: "வகையைத் தேர்ந்தெடுக்கவும்", description: "புகார் விவரம்",
@@ -162,9 +148,6 @@ export const COMPLAINT_COPY = {
     confirmation: "மேலுள்ள தகவலை மதிப்பாய்வு செய்து, நான் சமர்ப்பிக்க விரும்புவதை அது பிரதிபலிக்கிறது என்பதை உறுதிப்படுத்துகிறேன்.",
     generatePdf: "PDF முன்னோட்டத்தை உருவாக்கு", regeneratePdf: "இறுதி PDF-ஐ மீண்டும் உருவாக்கு", generatingPdf: "PDF உருவாக்கப்படுகிறது…",
     downloadPdf: "PDF பதிவிறக்கு", submit: "புகாரைச் சமர்ப்பி", submitting: "சமர்ப்பிக்கப்படுகிறது…", back: "பின்செல்", continue: "தொடர்க",
-    speechVoicesLoading: "பேச்சுக் குரல்கள் ஏற்றப்படுகின்றன அல்லது கிடைக்கவில்லை. சிறிது நேரம் கழித்து முயற்சிக்கவும்.",
-    speechVoiceMissing: "இந்த மொழிக்கான நிறுவப்பட்ட பேச்சுக் குரல் இல்லை.",
-    speechPlaybackFailed: "உலாவியால் இந்தக் கேள்வியைப் பேச முடியவில்லை.",
     reviewFailure: "சட்ட ஆய்வை முடிக்க முடியவில்லை.",
     reviewLoading: "AI பரிந்துரைகளும் சட்டத் தகவல் சுருக்கமும் தயாராகின்றன.",
     witnessPlaceholder: "உங்களுக்குத் தெரிந்த பெயர்கள் அல்லது தொடர்புடைய விவரங்கள்",
@@ -175,7 +158,6 @@ export const COMPLAINT_COPY = {
   },
   te: {
     steps: ["ఫిర్యాదు వివరాలు", "వ్యక్తులు మరియు పక్షాలు", "ఆధారాలు", "న్యాయ సమీక్ష", "తయారు చేసి సమర్పించండి"],
-    speakQuestion: "ప్రశ్నను వినండి",
     complaintDetails: "ఫిర్యాదు వివరాలు", detailsHelp: "ప్రధాన వాస్తవాలను నమోదు చేయండి. సంఘటన తేదీ, స్థలం ఐచ్ఛికం.",
     title: "ఫిర్యాదు శీర్షిక", titlePlaceholder: "మీ విషయానికి చిన్న శీర్షిక", category: "ఫిర్యాదు వర్గం",
     chooseCategory: "వర్గాన్ని ఎంచుకోండి", description: "ఫిర్యాదు వివరణ",
@@ -195,9 +177,6 @@ export const COMPLAINT_COPY = {
     confirmation: "పై సమాచారాన్ని పరిశీలించాను; ఇది నేను సమర్పించాలనుకునే వివరాలను ప్రతిబింబిస్తుంది.",
     generatePdf: "PDF ప్రివ్యూ తయారు చేయండి", regeneratePdf: "చివరి PDF మళ్లీ తయారు చేయండి", generatingPdf: "PDF తయారవుతోంది…",
     downloadPdf: "PDF డౌన్‌లోడ్ చేయండి", submit: "ఫిర్యాదు సమర్పించండి", submitting: "సమర్పిస్తోంది…", back: "వెనక్కి", continue: "కొనసాగించండి",
-    speechVoicesLoading: "స్పీచ్ వాయిస్‌లు లోడ్ అవుతున్నాయి లేదా అందుబాటులో లేవు. కొద్దిసేపటి తర్వాత మళ్లీ ప్రయత్నించండి.",
-    speechVoiceMissing: "ఈ భాషకు ఇన్‌స్టాల్ చేసిన స్పీచ్ వాయిస్ లేదు.",
-    speechPlaybackFailed: "బ్రౌజర్ ఈ ప్రశ్నను పలకలేకపోయింది.",
     reviewFailure: "న్యాయ సమీక్ష పూర్తికాలేదు.",
     reviewLoading: "AI సూచనలు మరియు న్యాయ సమాచార సారాంశం సిద్ధమవుతోంది.",
     witnessPlaceholder: "మీకు తెలిసిన పేర్లు లేదా సంబంధిత వివరాలు",
@@ -211,7 +190,7 @@ export const COMPLAINT_COPY = {
 const COMPLAINT_STATUS_COPY = {
   en: {
     pageEyebrow: "New matter", pageTitle: "File a legal complaint",
-    pageDescription: "Complete and review each step. Your details are saved as a private draft; AI suggestions are not treated as verified facts.",
+    pageDescription: "Complete and review each step. Your details are saved as a private draft",
     draftLoading: "Opening your saved complaint draft…", draftSaving: "Saving draft…", draftSaved: "Draft saved",
     savedPdfMissing: "The saved PDF preview is unavailable. Generate the PDF again before submitting.",
     complaintRegistered: "Complaint registered", backendConfirmed: "The backend confirmed case",
@@ -224,17 +203,17 @@ const COMPLAINT_STATUS_COPY = {
     reviewRetryNotice: "Review could not be completed. Your entered information is saved. Retry the AI suggestions and legal-information summary.",
     noVerifiedSources: "No external legal sources are searched or verified for this AI-generated information.",
     aiSuggestionsDisclaimer: "Automated extraction and AI content are suggestions for review. Only the information you entered is treated as your reported facts.",
-    nlpHeading: "Automated NLP extraction — verify against your account",
+    nlpHeading: "Legal Entity & Fact Extraction",
     suggestedCategories: "Suggested categories",
-    aiSuggestionsHeading: "AI-generated draft suggestions — not verified facts",
-    aiExtractionUnavailable: "AI field extraction is unavailable:",
-    noAiSuggestions: "No AI suggestions were returned.",
-    legalSummaryHeading: "LLM legal-information summary — AI-generated, not verified facts",
-    noLegalSummary: "No LLM legal-information summary was returned.",
-    legalLlmUnavailable: "Groq and the local Qwen fallback were unavailable:",
+    aiSuggestionsHeading: "Intake Analysis Suggestions",
+    aiExtractionUnavailable: "Field extraction is currently unavailable:",
+    noAiSuggestions: "No automated suggestions were returned.",
+    legalSummaryHeading: "Legal Assessment & Statutory Summary",
+    noLegalSummary: "No legal assessment summary was returned.",
+    legalLlmUnavailable: "The legal analysis engine was unavailable:",
     noSummaryReturned: "No summary was returned.",
     legalInformationDisclaimer: "This is general legal information for review, not legal advice or a guarantee of outcome.",
-    noNlpResults: "No keywords, entities, or categories were returned by the NLP service.",
+    noNlpResults: "No keywords, entities or categories were returned by the NLP service.",
     originalText: "Original text", correctedText: "Corrected text",
     extractedKeywords: "Extracted keywords", extractedEntities: "Extracted entities",
     noOriginalText: "No original text returned.", noCorrectedText: "No corrected text returned.",
@@ -414,7 +393,6 @@ const VALIDATION_COPY = {
     evidenceTypes: "Select at least one evidence type.", upload: "Upload at least one supporting document.",
     contacted: "Indicate whether you contacted the opposite party.",
     response: "Enter the response or outcome.", review: "Run the legal review before continuing.",
-    voiceReview: "Review and confirm the voice transcription before continuing.",
     confirmation: "Confirm that you reviewed the information.", pdf: "Generate the PDF before submitting.",
   },
   hi: {
@@ -426,7 +404,6 @@ const VALIDATION_COPY = {
     supportingDocs: "बताएँ कि सहायक दस्तावेज़ हैं या नहीं।", evidenceTypes: "कम से कम एक साक्ष्य प्रकार चुनें।",
     upload: "कम से कम एक सहायक दस्तावेज़ अपलोड करें।", contacted: "बताएँ कि आपने विपक्षी पक्ष से संपर्क किया या नहीं।",
     response: "उनका जवाब या परिणाम दर्ज करें।", review: "आगे बढ़ने से पहले कानूनी समीक्षा करें।",
-    voiceReview: "आगे बढ़ने से पहले वॉइस ट्रांसक्रिप्शन की समीक्षा और पुष्टि करें।",
     confirmation: "जानकारी की समीक्षा की पुष्टि करें।", pdf: "जमा करने से पहले PDF बनाएँ।",
   },
   kn: {
@@ -438,7 +415,6 @@ const VALIDATION_COPY = {
     supportingDocs: "ಪೋಷಕ ದಾಖಲೆಗಳಿವೆಯೇ ಎಂದು ತಿಳಿಸಿ.", evidenceTypes: "ಕನಿಷ್ಠ ಒಂದು ಸಾಕ್ಷ್ಯದ ಪ್ರಕಾರವನ್ನು ಆಯ್ಕೆಮಾಡಿ.",
     upload: "ಕನಿಷ್ಠ ಒಂದು ಪೋಷಕ ದಾಖಲೆಯನ್ನು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.", contacted: "ವಿರುದ್ಧ ಪಕ್ಷವನ್ನು ಸಂಪರ್ಕಿಸಿದ್ದೀರಾ ಎಂದು ತಿಳಿಸಿ.",
     response: "ಅವರ ಪ್ರತಿಕ್ರಿಯೆ ಅಥವಾ ಫಲಿತಾಂಶವನ್ನು ನಮೂದಿಸಿ.", review: "ಮುಂದುವರಿಯುವ ಮೊದಲು ಕಾನೂನು ಪರಿಶೀಲನೆ ಮಾಡಿ.",
-    voiceReview: "ಮುಂದುವರಿಯುವ ಮೊದಲು ಧ್ವನಿ ಲಿಪ್ಯಂತರವನ್ನು ಪರಿಶೀಲಿಸಿ ದೃಢೀಕರಿಸಿ.",
     confirmation: "ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿರುವುದನ್ನು ದೃಢೀಕರಿಸಿ.", pdf: "ಸಲ್ಲಿಸುವ ಮೊದಲು PDF ರಚಿಸಿ.",
   },
   ta: {
@@ -450,7 +426,6 @@ const VALIDATION_COPY = {
     supportingDocs: "துணை ஆவணங்கள் உள்ளனவா என்பதைத் தெரிவிக்கவும்.", evidenceTypes: "குறைந்தது ஒரு ஆதார வகையைத் தேர்ந்தெடுக்கவும்.",
     upload: "குறைந்தது ஒரு துணை ஆவணத்தைப் பதிவேற்றவும்.", contacted: "எதிர்தரப்பைத் தொடர்புகொண்டீர்களா என்பதைத் தெரிவிக்கவும்.",
     response: "அவர்களின் பதில் அல்லது முடிவை உள்ளிடவும்.", review: "தொடர்வதற்கு முன் சட்ட ஆய்வு செய்யவும்.",
-    voiceReview: "தொடர்வதற்கு முன் குரல் உரையை மதிப்பாய்வு செய்து உறுதிப்படுத்தவும்.",
     confirmation: "தகவலை மதிப்பாய்வு செய்ததை உறுதிப்படுத்தவும்.", pdf: "சமர்ப்பிப்பதற்கு முன் PDF உருவாக்கவும்.",
   },
   te: {
@@ -462,56 +437,12 @@ const VALIDATION_COPY = {
     supportingDocs: "సహాయక పత్రాలు ఉన్నాయా తెలియజేయండి.", evidenceTypes: "కనీసం ఒక ఆధార రకాన్ని ఎంచుకోండి.",
     upload: "కనీసం ఒక సహాయక పత్రాన్ని అప్‌లోడ్ చేయండి.", contacted: "ఎదురుపక్షాన్ని సంప్రదించారా తెలియజేయండి.",
     response: "వారి సమాధానం లేదా ఫలితాన్ని నమోదు చేయండి.", review: "కొనసాగించే ముందు న్యాయ సమీక్ష చేయండి.",
-    voiceReview: "కొనసాగించే ముందు వాయిస్ లిప్యంతరీకరణను సమీక్షించి నిర్ధారించండి.",
     confirmation: "సమాచారాన్ని పరిశీలించినట్లు నిర్ధారించండి.", pdf: "సమర్పించే ముందు PDF తయారు చేయండి.",
   },
 };
 
 function validationText(language, key) {
   return VALIDATION_COPY[language]?.[key] || VALIDATION_COPY.en[key];
-}
-
-const STEP_QUESTIONS = {
-  en: [
-    "Tell us what happened, the incident date, and where it occurred.",
-    "Tell us who is making the complaint, who it is against, and whether anyone witnessed it.",
-    "Tell us what evidence exists and what happened when you contacted the other party.",
-    "Review the information and extracted facts.",
-    "Review the final complaint, confirm the details, and submit it.",
-  ],
-  hi: [
-    "कृपया बताएं कि क्या हुआ, घटना कब हुई और कहाँ हुई।",
-    "कृपया बताएं कि शिकायत कौन कर रहा है, किसके विरुद्ध है और क्या कोई गवाह है।",
-    "कौन से साक्ष्य उपलब्ध हैं और दूसरे पक्ष से संपर्क करने पर क्या हुआ?",
-    "दी गई जानकारी और निकाले गए तथ्यों की समीक्षा करें।",
-    "अंतिम शिकायत की समीक्षा करें, विवरण की पुष्टि करें और जमा करें।",
-  ],
-  kn: [
-    "ಏನು ಸಂಭವಿಸಿತು, ಘಟನೆ ಯಾವಾಗ ಮತ್ತು ಎಲ್ಲಿ ನಡೆಯಿತು ಎಂದು ತಿಳಿಸಿ.",
-    "ದೂರುದಾರರು ಯಾರು, ಯಾರ ವಿರುದ್ಧ ದೂರು ಸಲ್ಲಿಸುತ್ತಿದ್ದಾರೆ ಮತ್ತು ಸಾಕ್ಷಿಗಳಿದ್ದಾರೆಯೇ ಎಂದು ತಿಳಿಸಿ.",
-    "ಯಾವ ಸಾಕ್ಷ್ಯಗಳಿವೆ ಮತ್ತು ಎದುರು ಪಕ್ಷವನ್ನು ಸಂಪರ್ಕಿಸಿದಾಗ ಏನಾಯಿತು ಎಂದು ತಿಳಿಸಿ.",
-    "ಸಂಗ್ರಹಿಸಿದ ಮಾಹಿತಿ ಮತ್ತು ಹೊರತೆಗೆದ ಸಂಗತಿಗಳನ್ನು ಪರಿಶೀಲಿಸಿ.",
-    "ಅಂತಿಮ ದೂರನ್ನು ಪರಿಶೀಲಿಸಿ, ವಿವರಗಳನ್ನು ದೃಢೀಕರಿಸಿ ಮತ್ತು ಸಲ್ಲಿಸಿ.",
-  ],
-  ta: [
-    "என்ன நடந்தது, சம்பவம் எப்போது, எங்கு நடந்தது என்பதைச் சொல்லுங்கள்.",
-    "புகார் அளிப்பவர் யார், யாருக்கு எதிராகப் புகார் அளிக்கப்படுகிறது, சாட்சிகள் உள்ளனரா என்பதைச் சொல்லுங்கள்.",
-    "என்ன ஆதாரங்கள் உள்ளன, எதிர்தரப்பைத் தொடர்புகொண்டபோது என்ன நடந்தது என்பதைச் சொல்லுங்கள்.",
-    "சேகரிக்கப்பட்ட தகவல்களையும் பிரித்தெடுக்கப்பட்ட உண்மைகளையும் மதிப்பாய்வு செய்யுங்கள்.",
-    "இறுதி புகாரை மதிப்பாய்வு செய்து, விவரங்களை உறுதிப்படுத்தி சமர்ப்பிக்கவும்.",
-  ],
-  te: [
-    "ఏమి జరిగింది, సంఘటన ఎప్పుడు మరియు ఎక్కడ జరిగిందో చెప్పండి.",
-    "ఫిర్యాదు ఎవరు చేస్తున్నారు, ఎవరిపై చేస్తున్నారు, సాక్షులు ఉన్నారా చెప్పండి.",
-    "ఏ ఆధారాలు ఉన్నాయి, ఎదుటి పక్షాన్ని సంప్రదించినప్పుడు ఏమి జరిగిందో చెప్పండి.",
-    "సేకరించిన సమాచారం మరియు గుర్తించిన విషయాలను సమీక్షించండి.",
-    "చివరి ఫిర్యాదును సమీక్షించి, వివరాలను నిర్ధారించి సమర్పించండి.",
-  ],
-};
-
-export function getQuestionForLanguage(step, language) {
-  const questions = STEP_QUESTIONS[language] || STEP_QUESTIONS.en;
-  return questions[step] || STEP_QUESTIONS.en[step] || "";
 }
 
 export function validateEvidenceFiles(files, existingCount = 0, language = "en") {
@@ -534,18 +465,6 @@ export function validateComplaintStep(
   pdfGenerated = false,
   language = "en",
 ) {
-  const voiceTranscriptionNeedsConfirmation = (
-    typeof form.voice_original_transcript === "string"
-    && Boolean(form.voice_original_transcript.trim())
-    && form.voice_transcription_confirmed !== true
-  );
-  if (
-    voiceTranscriptionNeedsConfirmation
-    && (step === 0 || step === 4)
-  ) {
-    return validationText(language, "voiceReview");
-  }
-
   const checkedFields = step === 0
     ? ["title", "description", "incident_location"]
     : step === 1

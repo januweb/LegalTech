@@ -8,4 +8,3 @@ requests
 pypdf>=5,<7
 python-dotenv
 spacy>=3.8,<4
-faster-whisper>=1.1,<2

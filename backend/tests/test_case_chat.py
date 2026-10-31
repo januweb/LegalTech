@@ -15,7 +15,11 @@ import case_management
 class CaseChatTests(unittest.TestCase):
     def setUp(self):
         self.app = Flask(__name__)
-        self.database = SimpleNamespace(case_chat_sessions=Mock())
+        self.database = SimpleNamespace(
+            case_chat_sessions=Mock(),
+            learning_records=Mock(),
+            learning_meta=Mock(),
+        )
         self.database.case_chat_sessions.find_one.return_value = {
             "messages": [],
         }

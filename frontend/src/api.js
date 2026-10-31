@@ -10,7 +10,7 @@ export class ApiError extends Error {
 }
 
 const CONNECTION_ERROR_MESSAGE =
-  "Could not connect to the backend. Check that LegalTech is running and its API proxy is reachable.";
+  "Could not connect to the backend. Check that Legal Tech is running and its API proxy is reachable.";
 
 async function fetchApi(url, options) {
   try {
@@ -60,10 +60,20 @@ function handleUnauthorized(response, session, path) {
   }
 }
 
+function sanitizeAdvocateTerms(str) {
+  if (typeof str !== "string") return str;
+  return str
+    .replace(/\bLawyers\b/g, "Advocates")
+    .replace(/\blawyers\b/g, "advocates")
+    .replace(/\bLawyer\b/g, "Advocate")
+    .replace(/\blawyer\b/g, "advocate");
+}
+
 async function responseError(response) {
   const payload = await response.json().catch(() => null);
+  const rawMsg = payload?.message || payload?.error || `Request failed (${response.status}).`;
   return new ApiError(
-    payload?.message || payload?.error || `Request failed (${response.status}).`,
+    sanitizeAdvocateTerms(rawMsg),
     response.status,
   );
 }
@@ -102,6 +112,10 @@ export function apiGetBlob(path) {
 
 export function apiPost(path, body) {
   return apiRequest(path, { method: "POST", body });
+}
+
+export function apiPut(path, body) {
+  return apiRequest(path, { method: "PUT", body });
 }
 
 export async function apiPostStream(path, body, onEvent, signal) {

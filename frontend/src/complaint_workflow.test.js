@@ -3,7 +3,6 @@ import test from "node:test";
 
 import {
   INITIAL_COMPLAINT_FORM,
-  getQuestionForLanguage,
   complaintText,
   complaintCategoryLabel,
   evidenceTypeLabel,
@@ -26,28 +25,12 @@ function completeForm() {
   };
 }
 
-test("complaint details require title, category, and description", () => {
+test("complaint details require title, category and description", () => {
   const form = completeForm();
   assert.equal(validateComplaintStep(0, { ...form, title: "" }), "Enter a complaint title.");
   assert.equal(validateComplaintStep(0, { ...form, category: "" }), "Select a complaint category.");
   assert.equal(validateComplaintStep(0, { ...form, description: "" }), "Describe what happened.");
   assert.equal(validateComplaintStep(0, form), "");
-});
-
-test("voice transcripts in saved complaints require confirmation before continuing or submitting", () => {
-  const form = {
-    ...completeForm(),
-    voice_original_transcript: "Original spoken words",
-    voice_english_translation: "Reviewed English wording",
-  };
-  const reviewMessage = /Review and confirm the voice transcription/;
-
-  assert.match(validateComplaintStep(0, form), reviewMessage);
-  assert.match(validateComplaintStep(4, form), reviewMessage);
-  assert.equal(validateComplaintStep(0, {
-    ...form,
-    voice_transcription_confirmed: true,
-  }), "");
 });
 
 test("witness details are required only when witnesses exist", () => {
@@ -71,19 +54,11 @@ test("evidence uploads and opposite-party response are conditionally validated",
   assert.equal(validateComplaintStep(2, { ...form, contacted_opposite_party: true, opposite_party_response: "No response." }), "");
 });
 
-test("evidence uploads enforce count, size, and extension limits", () => {
+test("evidence uploads enforce count, size and extension limits", () => {
   assert.match(validateEvidenceFiles([{ name: "bad.exe", size: 10 }]), /Choose PDF/);
   assert.match(validateEvidenceFiles([{ name: "proof.pdf", size: 16 * 1024 * 1024 }]), /15 MB/);
   assert.match(validateEvidenceFiles([{ name: "proof.pdf", size: 10 }], 10), /10 evidence files/);
   assert.equal(validateEvidenceFiles([{ name: "proof.pdf", size: 10 }]), "");
-});
-
-test("speak-question prompts use selected language when a translation is available", () => {
-  assert.match(getQuestionForLanguage(0, "hi"), /घटना/);
-  assert.match(getQuestionForLanguage(0, "kn"), /ಘಟನೆ/);
-  assert.match(getQuestionForLanguage(0, "ta"), /சம்பவம்/);
-  assert.match(getQuestionForLanguage(0, "en"), /incident date/);
-  assert.match(getQuestionForLanguage(4, "te"), /సమర్పించండి/);
 });
 
 test("validation messages are localized for each supported complaint language", () => {
@@ -93,15 +68,6 @@ test("validation messages are localized for each supported complaint language", 
   assert.match(validateComplaintStep(0, empty, [], null, false, "ta"), /புகார்/);
   assert.match(validateComplaintStep(0, empty, [], null, false, "te"), /శీర్షిక/);
   assert.match(validateComplaintStep(0, { ...empty, title: "ಶೀರ್ಷಿಕೆ" }, [], null, false, "kn"), /ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ/);
-  for (const language of ["en", "hi", "kn", "ta", "te"]) {
-    for (let step = 0; step < 5; step += 1) {
-      const question = getQuestionForLanguage(step, language);
-      assert.ok(question, `${language} question for step ${step}`);
-      if (language !== "en") {
-        assert.notEqual(question, getQuestionForLanguage(step, "en"), `${language} prompt is localized for step ${step}`);
-      }
-    }
-  }
   assert.notEqual(complaintCategoryLabel("kn", "consumer"), "Consumer");
   assert.notEqual(evidenceTypeLabel("ta", "photos"), "Photos");
 });

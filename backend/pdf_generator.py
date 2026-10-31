@@ -202,7 +202,7 @@ def generate_dossier(complaint, applicant=None):
     p(
         "The complainant reviewed the information submitted through LegalTech. "
         "This intake document is not an affidavit, formal legal filing or "
-        "substitute for review by a qualified lawyer."
+        "substitute for review by a qualified advocate."
     )
     story.append(Spacer(1, 14 * mm))
     p("________________________________________          ____________________")

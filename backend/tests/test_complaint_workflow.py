@@ -53,6 +53,8 @@ class ComplaintWorkflowTests(unittest.TestCase):
             users=Mock(),
             counters=Mock(),
             generated_documents=Mock(),
+            learning_records=Mock(),
+            learning_meta=Mock(),
         )
         self.database.complaint_drafts.find_one.return_value = None
         self.database.complaints.find_one.return_value = None
@@ -220,7 +222,7 @@ class ComplaintWorkflowTests(unittest.TestCase):
         payload = response.get_json()
         self.assertEqual(status, 200)
         self.assertEqual(payload["analysis"]["legal_ai_status"], "available")
-        self.assertEqual(payload["analysis"]["legal_ai_provider"], "groq")
+        self.assertNotIn("legal_ai_provider", payload["analysis"])
         self.assertEqual(
             payload["analysis"]["legal_review"],
             "LLM legal summary [S1]",

@@ -105,16 +105,6 @@ client-messaging, support-ticket, lawyer profile/verification, or complaint
 evidence-attachment APIs. Case documents indexed through the case chat are
 not formal evidence filings. The Documents page lists generated PDF dossiers
 for cases available to the signed-in account; authorized case participants can
-download or delete those generated files. The legal information page and AI
-assistant share the Flask-backed Groq/Qwen service. Assistant text attachments
-are limited to English `.txt` and `.md` files; microphone input also uses the
-authenticated Flask-backed speech-to-text service. Voice recordings use the
-local multilingual faster-whisper `small` model by default; users can also
-select a spoken language instead of relying on automatic detection. The
-original transcript is retained alongside its English translation, and users
-must review and confirm the translation before it is added to a legal
-complaint. Speech recognition and translation can still be inaccurate.
-The model is downloaded on first use if it is not already cached; it requires
-more storage, memory, and CPU time than the smaller `base` model. Set
-`WHISPER_MODEL=base` in the backend environment to trade accuracy for lower
-resource use.
+download or delete those generated files. The legal information page and AI assistant share the Flask-backed Groq/Qwen
+service. Assistant text attachments are limited to English `.txt` and `.md`
+files.

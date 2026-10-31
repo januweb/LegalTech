@@ -21,6 +21,8 @@ from llm_service import (
 from middleware.auth import token_required, role_required
 from nlp_service import extract_complaint
 from pdf_generator import DOCUMENTS_DIR, generate_dossier
+from routes.learning import learning_context_for_user, store_research_instance
+from semantic_learning import analyze_text
 
 complaints_bp = Blueprint("complaints", __name__)
 
@@ -892,12 +894,30 @@ def analyze_complaint():
             )
 
         query = build_legal_review_query(fields, nlp_data)
-        legal_provider = None
+        database = current_app.extensions["mongo_db"]
+        query_analysis = analyze_text(fields["description"], "en")
+        learned_context = learning_context_for_user(
+            database,
+            current_app.extensions.get("redis_client"),
+            g.user_id,
+            query,
+            "en",
+            query_analysis,
+        )
         try:
-            legal_answer = answer_legal_question(query)
+            legal_answer = answer_legal_question(
+                query,
+                learned_context=learned_context,
+            )
+            store_research_instance(
+                database,
+                g.user_id,
+                g.user_role,
+                query,
+                legal_answer,
+            )
             review = legal_answer["answer"] or None
             legal_citations = legal_answer.get("citations", [])
-            legal_provider = legal_answer.get("provider")
             legal_ai_status = "available" if review else "unavailable"
             legal_ai_error = None
         except (
@@ -912,15 +932,12 @@ def analyze_complaint():
             review = None
             legal_citations = []
             legal_ai_status = "unavailable"
-            legal_ai_error = (
-                "Groq and the local Qwen fallback are unavailable."
-            )
+            legal_ai_error = "Legal review is temporarily unavailable. Please try again."
 
         analysis = {
             "summary_and_findings": review,
             "legal_review": review,
             "legal_ai_status": legal_ai_status,
-            "legal_ai_provider": legal_provider,
             "legal_ai_error": legal_ai_error,
             "legal_citations": legal_citations,
             "ai_extraction": ai_extraction,
@@ -1082,7 +1099,7 @@ def accept_complaint(complaint_id):
             "complaint_id": complaint_id,
             "updated_by": lawyer_id,
             "status": "assigned",
-            "message": "Lawyer accepted the complaint.",
+            "message": "Advocate accepted the complaint.",
             "created_at": now,
         })
 

@@ -89,7 +89,6 @@ LEGAL_CORRECTIONS = {
     "plantiff": "plaintiff",
     "plantif": "plaintiff",
     "defendent": "defendant",
-    "judgement": "judgment",
     "judgemnt": "judgment",
     "judical": "judicial",
     "judicary": "judiciary",
@@ -113,7 +112,6 @@ LEGAL_CORRECTIONS = {
     "constitutonal": "constitutional",
     "legistlation": "legislation",
     "legistative": "legislative",
-    "statue": "statute",
     "statutary": "statutory",
     "contrat": "contract",
     "contratual": "contractual",
@@ -129,7 +127,6 @@ LEGAL_CORRECTIONS = {
     "compainant": "complainant",
     "complainent": "complainant",
     "complent": "complaint",
-    "compliant": "complaint",
     "complaince": "compliance",
     "grivance": "grievance",
     "grievences": "grievances",
@@ -285,7 +282,19 @@ def correct_text(text):
 
     def replace_common(match):
         word = match.group(0)
-        replacement = COMMON_CORRECTIONS.get(word.lower())
+        normalized_word = word.lower()
+        if normalized_word == "statue":
+            legal_context = re.search(
+                r"\b(?:law|legal|statute|statutory|legislation|section|"
+                r"regulation|court|act|petition|claim)\b",
+                text,
+                flags=re.IGNORECASE,
+            )
+            if not legal_context:
+                return word
+            replacement = "statute"
+        else:
+            replacement = COMMON_CORRECTIONS.get(normalized_word)
 
         if replacement is None:
             return word

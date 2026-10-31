@@ -7,6 +7,9 @@ import time
 from urllib.parse import urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+from urllib3.util import Timeout
 
 logger = logging.getLogger(__name__)
 
@@ -18,9 +21,18 @@ GROQ_MODEL = os.getenv("GROQ_RETRIEVAL_MODEL", "openai/gpt-oss-20b")
 MAX_QUERY_CHARS = 4000
 MAX_EVIDENCE_ITEMS = 2
 MAX_EXCERPT_CHARS = 600
+GROQ_RETRIEVAL_DEADLINE_SECONDS = max(
+    0.1,
+    float(os.getenv("GROQ_RETRIEVAL_DEADLINE_SECONDS", "5")),
+)
+HTTP_SESSION = requests.Session()
+HTTP_SESSION.mount(
+    "https://",
+    HTTPAdapter(max_retries=Retry(total=0), pool_connections=8, pool_maxsize=16),
+)
 
 
-def retrieve_legal_evidence(query: str) -> list[dict[str, str]]:
+def retrieve_legal_evidence(query: str, language: str = "en") -> list[dict[str, str]]:
     """Return bounded legal excerpts, or no sources when retrieval is unavailable."""
     if not isinstance(query, str) or not query.strip():
         raise ValueError("A non-empty legal retrieval query is required.")
@@ -32,7 +44,7 @@ def retrieve_legal_evidence(query: str) -> list[dict[str, str]]:
 
     started = time.perf_counter()
     try:
-        response = requests.post(
+        response = HTTP_SESSION.post(
             os.getenv("GROQ_API_URL") or GROQ_API_URL,
             headers={
                 "Authorization": f"Bearer {api_key}",
@@ -52,7 +64,10 @@ def retrieve_legal_evidence(query: str) -> list[dict[str, str]]:
                             "title, url, source, excerpt, and date. Excerpts must be "
                             "faithful text from pages found by search. Never invent "
                             "sources, URLs, quotations, dates, or citations. If no "
-                            "useful results are found, return {\"evidence\": []}."
+                            "useful results are found, return {\"evidence\": []}. "
+                            f"Search for sources relevant to a {language} language "
+                            "question, but preserve source titles and excerpts exactly "
+                            "as published; do not translate quoted evidence."
                         ),
                     },
                     {"role": "user", "content": query.strip()[:MAX_QUERY_CHARS]},
@@ -62,9 +77,22 @@ def retrieve_legal_evidence(query: str) -> list[dict[str, str]]:
                 "tool_choice": "required",
                 "tools": [{"type": "browser_search"}],
             },
-            timeout=(
-                min(float(os.getenv("GROQ_CONNECT_TIMEOUT", "3")), 3.0),
-                min(float(os.getenv("GROQ_READ_TIMEOUT", "30")), 30.0),
+            timeout=Timeout(
+                total=GROQ_RETRIEVAL_DEADLINE_SECONDS,
+                connect=max(
+                    0.1,
+                    min(
+                        float(os.getenv("GROQ_CONNECT_TIMEOUT", "3")),
+                        GROQ_RETRIEVAL_DEADLINE_SECONDS,
+                    ),
+                ),
+                read=max(
+                    0.1,
+                    min(
+                        float(os.getenv("GROQ_RETRIEVAL_READ_TIMEOUT", "5")),
+                        GROQ_RETRIEVAL_DEADLINE_SECONDS,
+                    ),
+                ),
             ),
         )
         response.raise_for_status()

@@ -37,7 +37,7 @@ class LegalRetrievalTests(unittest.TestCase):
             },
         )
         with patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}), patch.object(
-            legal_retrieval.requests,
+            legal_retrieval.HTTP_SESSION,
             "post",
             return_value=response,
         ) as post:
@@ -62,7 +62,7 @@ class LegalRetrievalTests(unittest.TestCase):
 
     def test_retrieval_api_failure_returns_no_sources(self):
         with patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}), patch.object(
-            legal_retrieval.requests,
+            legal_retrieval.HTTP_SESSION,
             "post",
             side_effect=requests.ReadTimeout("timeout"),
         ):
@@ -73,7 +73,7 @@ class LegalRetrievalTests(unittest.TestCase):
 
     def test_missing_groq_key_skips_retrieval_request(self):
         with patch.dict("os.environ", {}, clear=True), patch.object(
-            legal_retrieval.requests,
+            legal_retrieval.HTTP_SESSION,
             "post",
         ) as post:
             self.assertEqual(
