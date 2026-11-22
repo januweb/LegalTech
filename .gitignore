@@ -48,3 +48,4 @@ backend/models/hf/*
 htmlcov/
 .tox/
 .tmp/
+.venv-convert/
