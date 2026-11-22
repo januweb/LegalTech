@@ -82,6 +82,61 @@ class ComplaintAuthContextTests(unittest.TestCase):
             {"user_id": 23},
         )
 
+    def test_advocate_complaint_list_includes_per_advocate_view_state(self):
+        self.database.complaints.find.return_value.sort.return_value = [
+            {"id": 41, "viewed_by_advocates": [23]},
+            {"id": 42, "viewed_by_advocates": [52]},
+            {"id": 43},
+        ]
+        with self.app.test_request_context("/api/complaints"):
+            g.user_id = 52
+            g.user_role = "lawyer"
+            response, status = complaints.list_complaints.__wrapped__()
+
+        self.assertEqual(status, 200)
+        requests = response.get_json()["complaints"]
+        self.assertEqual(
+            [item["viewed_by_me"] for item in requests],
+            [False, True, False],
+        )
+        self.assertNotIn("viewed_by_advocates", requests[0])
+
+    def test_mark_request_viewed_persists_advocate_id_without_accepting(self):
+        self.database.complaints.update_one.return_value = SimpleNamespace(
+            matched_count=1,
+        )
+        with self.app.test_request_context(
+            "/api/complaints/41/view",
+            method="POST",
+            json={},
+        ):
+            g.user_id = 52
+            g.user_role = "lawyer"
+            response, status = complaints.mark_complaint_request_viewed.__wrapped__(41)
+
+        self.assertEqual(status, 200)
+        self.assertTrue(response.get_json()["viewed"])
+        query, update = self.database.complaints.update_one.call_args.args
+        self.assertEqual(query["id"], 41)
+        self.assertEqual(query["status"]["$in"], ["submitted", "under_review"])
+        self.assertEqual(update, {"$addToSet": {"viewed_by_advocates": 52}})
+        self.assertFalse(self.database.complaints.find_one_and_update.called)
+
+    def test_mark_request_viewed_rejects_unavailable_or_assigned_requests(self):
+        self.database.complaints.update_one.return_value = SimpleNamespace(
+            matched_count=0,
+        )
+        with self.app.test_request_context(
+            "/api/complaints/41/view",
+            method="POST",
+        ):
+            g.user_id = 52
+            g.user_role = "lawyer"
+            response, status = complaints.mark_complaint_request_viewed.__wrapped__(41)
+
+        self.assertEqual(status, 404)
+        self.assertEqual(response.get_json()["status"], "error")
+
     def test_accept_complaint_uses_middleware_lawyer_id(self):
         self.database.complaints.find_one_and_update.return_value = {
             "id": 41,

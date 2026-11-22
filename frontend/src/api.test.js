@@ -8,6 +8,7 @@ test("apiPostStream parses events split across transport chunks", async () => {
   globalThis.window = { sessionStorage: { getItem: () => null } };
   const bytes = new TextEncoder().encode(
     'event: delta\ndata: {"text":"Grounded "}\n\n' +
+    'event: complete\ndata: {"analysis":{"legal_ai_status":"available","legal_review":"Grounded answer.","legal_citations":[{"id":"S1"}]}}\n\n' +
     'event: done\ndata: {"grounded":true}\n\n',
   );
   globalThis.fetch = async () => new Response(new ReadableStream({
@@ -25,6 +26,13 @@ test("apiPostStream parses events split across transport chunks", async () => {
     });
     assert.deepEqual(events, [
       ["delta", { text: "Grounded " }],
+      ["complete", {
+        analysis: {
+          legal_ai_status: "available",
+          legal_review: "Grounded answer.",
+          legal_citations: [{ id: "S1" }],
+        },
+      }],
       ["done", { grounded: true }],
     ]);
   } finally {

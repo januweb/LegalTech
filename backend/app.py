@@ -20,6 +20,7 @@ from routes.assistant import assistant_bp, persist_assistant_turn
 from routes.case_management import case_management_bp
 from routes.complaints import complaints_bp
 from routes.knowledge import knowledge_bp
+from routes.notifications import notifications_bp
 from routes.learning import (
     learning_bp,
     learning_context_for_user,
@@ -30,6 +31,7 @@ from llm_service import (
     AIProvidersUnavailable,
     LocalModelUnavailable,
     answer_legal_question,
+    remove_retrieval_warning,
     sanitize_public_answer,
     stream_legal_answer,
 )
@@ -68,12 +70,15 @@ app.register_blueprint(learning_bp)
 app.register_blueprint(payments_bp)
 app.register_blueprint(assistant_bp)
 app.register_blueprint(knowledge_bp)
+app.register_blueprint(notifications_bp)
 
 app.extensions["mongo_db"] = mongo_db
 
 # Existing database indexes.
 mongo_db.users.create_index("id", unique=True)
 mongo_db.users.create_index("email", unique=True)
+mongo_db.password_reset_tokens.create_index("token_hash", unique=True)
+mongo_db.password_reset_tokens.create_index("expires_at", expireAfterSeconds=0)
 
 mongo_db.complaints.create_index("id", unique=True)
 mongo_db.complaints.create_index("draft_id", unique=True, sparse=True)
@@ -107,6 +112,10 @@ mongo_db.case_call_signals.create_index(
     [("call_id", 1), ("recipient_id", 1), ("_id", 1)]
 )
 
+# Notifications indexes
+mongo_db.notifications.create_index("id", unique=True)
+mongo_db.notifications.create_index([("user_id", 1), ("created_at", -1)])
+
 # Assistant conversations and learning records indexes
 mongo_db.assistant_conversations.create_index("id", unique=True)
 mongo_db.assistant_conversations.create_index([("user_id", 1), ("updated_at", -1)])
@@ -129,6 +138,7 @@ for collection_name in (
     "generated_documents",
     "payments",
     "case_direct_messages",
+    "notifications",
 ):
     latest = mongo_db[collection_name].find_one(
         sort=[("id", -1)],
@@ -256,7 +266,7 @@ def ask_llm():
         sort_keys=True,
         separators=(",", ":"),
     )
-    cache_key = "legaltech:assistant:v11:" + hashlib.sha256(
+    cache_key = "legaltech:assistant:v13:" + hashlib.sha256(
         cache_payload.encode("utf-8")
     ).hexdigest()
     result = None
@@ -268,6 +278,11 @@ def ask_llm():
             cache_hit = True
     except (redis.RedisError, TypeError, ValueError):
         app.logger.debug("Assistant Redis cache read failed.", exc_info=True)
+    if isinstance(result, dict) and isinstance(result.get("answer"), str):
+        result["answer"] = sanitize_public_answer(result["answer"])
+        if not result["answer"].strip():
+            result = None
+            cache_hit = False
 
     try:
         if result is None:
@@ -306,6 +321,8 @@ def ask_llm():
             result["answer"] = sanitize_public_answer(
                 result.get("answer", ""),
             )
+            if not result["answer"].strip():
+                raise AIProvidersUnavailable("No answer was generated.")
             if result.get("answer"):
                 try:
                     redis_client.set(
@@ -328,6 +345,8 @@ def ask_llm():
             result["answer"] = sanitize_public_answer(
                 result.get("answer", ""),
             )
+            if not result["answer"].strip():
+                raise AIProvidersUnavailable("No answer was generated.")
         saved_cid = conversation_id
         try:
             saved_cid = persist_assistant_turn(
@@ -363,30 +382,89 @@ def ask_llm():
 
     except LocalModelUnavailable as exc:
         logger.warning("Configured local AI fallback is unavailable: %s", type(exc).__name__)
+        if conversation_id:
+            try:
+                persist_assistant_turn(
+                    mongo_db,
+                    g.user_id,
+                    conversation_id,
+                    prompt,
+                    {"answer": "", "error": True, "error_message": ""},
+                    user_msg_id=user_msg_id,
+                    assistant_msg_id=assistant_msg_id,
+                )
+            except Exception:
+                logger.exception("Failed to persist error assistant turn")
         return jsonify(
             status="error",
-            error="The AI service is temporarily unavailable. Please try again.",
+            code="generation_failed",
+            conversation_id=conversation_id,
         ), 503
 
     except AIProvidersUnavailable as exc:
         logger.warning("AI request unavailable: %s", type(exc).__name__)
+        if conversation_id:
+            try:
+                persist_assistant_turn(
+                    mongo_db,
+                    g.user_id,
+                    conversation_id,
+                    prompt,
+                    {"answer": "", "error": True, "error_message": ""},
+                    user_msg_id=user_msg_id,
+                    assistant_msg_id=assistant_msg_id,
+                )
+            except Exception:
+                logger.exception("Failed to persist error assistant turn")
         return jsonify(
             status="error",
-            error="The AI service is temporarily unavailable. Please try again.",
+            code="generation_failed",
+            retryable=True,
+            conversation_id=conversation_id,
         ), 503
 
     except RequestException as exc:
         app.logger.warning("AI request failed: %s", type(exc).__name__)
+        if conversation_id:
+            try:
+                persist_assistant_turn(
+                    mongo_db,
+                    g.user_id,
+                    conversation_id,
+                    prompt,
+                    {"answer": "", "error": True, "error_message": ""},
+                    user_msg_id=user_msg_id,
+                    assistant_msg_id=assistant_msg_id,
+                )
+            except Exception:
+                logger.exception("Failed to persist error assistant turn")
         return jsonify(
             status="error",
-            error="The AI service is temporarily unavailable. Please try again.",
+            code="generation_failed",
+            retryable=True,
+            conversation_id=conversation_id,
         ), 502
 
     except Exception as exc:
         app.logger.error("Unexpected AI request failure: %s", type(exc).__name__)
+        if conversation_id:
+            try:
+                persist_assistant_turn(
+                    mongo_db,
+                    g.user_id,
+                    conversation_id,
+                    prompt,
+                    {"answer": "", "error": True, "error_message": ""},
+                    user_msg_id=user_msg_id,
+                    assistant_msg_id=assistant_msg_id,
+                )
+            except Exception:
+                logger.exception("Failed to persist error assistant turn")
         return jsonify(
             status="error",
-            error="The LLM request failed unexpectedly.",
+            code="generation_failed",
+            retryable=True,
+            conversation_id=conversation_id,
         ), 500
 
 
@@ -456,7 +534,7 @@ def ask_llm_stream():
         sort_keys=True,
         separators=(",", ":"),
     )
-    cache_key = "legaltech:assistant:v11:" + hashlib.sha256(
+    cache_key = "legaltech:assistant:v13:" + hashlib.sha256(
         cache_payload.encode("utf-8")
     ).hexdigest()
     cached = None
@@ -466,6 +544,10 @@ def ask_llm_stream():
             cached = json.loads(cached_raw)
     except (redis.RedisError, TypeError, ValueError):
         logger.debug("Assistant Redis cache read failed.", exc_info=True)
+    if isinstance(cached, dict) and isinstance(cached.get("answer"), str):
+        cached["answer"] = sanitize_public_answer(cached["answer"])
+        if not cached["answer"].strip():
+            cached = None
 
     def encode(event, payload):
         return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
@@ -473,6 +555,7 @@ def ask_llm_stream():
     @stream_with_context
     def generate():
         started = time.perf_counter()
+        streamed_text = []
         yield encode("analysis", analysis)
         if isinstance(cached, dict) and isinstance(cached.get("answer"), str):
             cached["answer"] = sanitize_public_answer(
@@ -498,6 +581,7 @@ def ask_llm_stream():
                 "citations": cached.get("citations", []),
                 "grounded": cached.get("grounded", False),
                 "language": "en",
+                "retrieval_status": cached.get("retrieval_status", "not_required"),
                 "cached": True,
                 "conversation_id": saved_cid,
             })
@@ -514,6 +598,8 @@ def ask_llm_stream():
                 initial["answer"] = sanitize_public_answer(
                     initial.get("answer", "")
                 )
+                if not initial["answer"].strip():
+                    raise RuntimeError("The legal assistant returned no answer.")
                 saved_cid = conversation_id
                 try:
                     saved_cid = persist_assistant_turn(
@@ -538,23 +624,45 @@ def ask_llm_stream():
                 })
                 return
             sources = initial.get("sources", [])
-            if sources:
-                yield encode("sources", {"citations": sources})
+            yield encode("sources", {
+                "citations": sources,
+                "retrieval_status": initial.get("retrieval_status", "not_required"),
+            })
             final_result = None
-            streamed_text = []
+            stream_blocked = False
             for fragment in fragments:
                 if isinstance(fragment, dict) and "final" in fragment:
                     final_result = fragment["final"]
                     continue
                 if isinstance(fragment, dict) and fragment.get("reset"):
+                    streamed_text.clear()
+                    stream_blocked = False
                     yield encode("reset", {"text": "", "citations": []})
                     continue
+                if stream_blocked:
+                    continue
+                candidate = "".join(streamed_text) + fragment
+                safe_candidate = sanitize_public_answer(candidate)
+                if safe_candidate != candidate:
+                    yield encode("reset", {"text": "", "citations": []})
+                    streamed_text[:] = [safe_candidate]
+                    if safe_candidate:
+                        yield encode("delta", {"text": safe_candidate})
+                    if remove_retrieval_warning(candidate) == candidate:
+                        stream_blocked = True
+                    continue
                 streamed_text.append(fragment)
+                yield encode("delta", {"text": fragment})
             if not final_result:
                 raise RuntimeError("The legal assistant returned no final answer.")
             final_result["answer"] = sanitize_public_answer(
                 final_result.get("answer", "".join(streamed_text))
             )
+            if not final_result["answer"].strip():
+                raise RuntimeError("The legal assistant returned no answer.")
+            if final_result["answer"] != "".join(streamed_text):
+                yield encode("reset", {"text": "", "citations": []})
+                yield encode("delta", {"text": final_result["answer"]})
             store_research_instance(
                 mongo_db,
                 g.user_id,
@@ -587,11 +695,11 @@ def ask_llm_stream():
                 yield encode("error", {"message": "Could not save this conversation. Please retry."})
                 return
 
-            yield encode("delta", {"text": final_result["answer"]})
             yield encode("done", {
                 "citations": final_result.get("citations", []),
                 "grounded": final_result.get("grounded", False),
                 "language": "en",
+                "retrieval_status": final_result.get("retrieval_status", "not_required"),
                 "conversation_id": saved_cid,
             })
             logger.info(
@@ -601,18 +709,89 @@ def ask_llm_stream():
             )
         except AIProvidersUnavailable as exc:
             logger.warning("Both configured AI providers failed.")
-            yield encode("error", {"message": "The AI service is temporarily unavailable. Please try again."})
+            if conversation_id:
+                try:
+                    persist_assistant_turn(
+                        mongo_db,
+                        g.user_id,
+                        conversation_id,
+                        prompt,
+                        {
+                            "answer": "".join(streamed_text),
+                            "error": True,
+                            "error_message": "",
+                        },
+                        user_msg_id=user_msg_id,
+                        assistant_msg_id=assistant_msg_id,
+                    )
+                except Exception:
+                    logger.exception("Failed to persist error assistant turn")
+            yield encode("error", {"code": "generation_failed", "assistant_message_id": assistant_msg_id, "conversation_id": conversation_id, "retryable": True})
         except LocalModelUnavailable as exc:
             logger.warning("Configured Ollama model is unavailable.")
+            if conversation_id:
+                try:
+                    persist_assistant_turn(
+                        mongo_db,
+                        g.user_id,
+                        conversation_id,
+                        prompt,
+                        {
+                            "answer": "".join(streamed_text),
+                            "error": True,
+                            "error_message": "",
+                        },
+                        user_msg_id=user_msg_id,
+                        assistant_msg_id=assistant_msg_id,
+                    )
+                except Exception:
+                    logger.exception("Failed to persist error assistant turn")
             yield encode("error", {
-                "message": "The AI service is temporarily unavailable. Please try again.",
+                "code": "generation_failed",
+                "assistant_message_id": assistant_msg_id,
+                "conversation_id": conversation_id,
+                "retryable": True,
             })
         except RequestException as exc:
             logger.warning("AI streaming request failed: %s", type(exc).__name__)
-            yield encode("error", {"message": "The AI service is temporarily unavailable. Please try again."})
+            if conversation_id:
+                try:
+                    persist_assistant_turn(
+                        mongo_db,
+                        g.user_id,
+                        conversation_id,
+                        prompt,
+                        {
+                            "answer": "".join(streamed_text),
+                            "error": True,
+                            "error_message": "",
+                        },
+                        user_msg_id=user_msg_id,
+                        assistant_msg_id=assistant_msg_id,
+                    )
+                except Exception:
+                    logger.exception("Failed to persist error assistant turn")
+            yield encode("error", {"code": "generation_failed", "assistant_message_id": assistant_msg_id, "conversation_id": conversation_id, "retryable": True})
         except Exception as exc:
             logger.error("Unexpected AI streaming failure: %s", type(exc).__name__)
-            yield encode("error", {"message": "The AI request failed. Please retry."})
+            if conversation_id:
+                try:
+                    persist_assistant_turn(
+                        mongo_db,
+                        g.user_id,
+                        conversation_id,
+                        prompt,
+                        {
+                            "answer": "".join(streamed_text),
+                            "error": True,
+                            "error_message": "",
+                        },
+                        user_msg_id=user_msg_id,
+                        assistant_msg_id=assistant_msg_id,
+                    )
+                except Exception:
+                    logger.exception("Failed to persist error assistant turn")
+            yield encode("error", {"code": "generation_failed", "assistant_message_id": assistant_msg_id, "conversation_id": conversation_id, "retryable": True})
 
     return Response(
         generate(),

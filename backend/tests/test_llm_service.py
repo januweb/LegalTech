@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import requests
 
@@ -22,14 +22,32 @@ SOURCE = {
 }
 
 
-def groq_response(content):
+def groq_response(content, finish_reason="stop"):
     return SimpleNamespace(
         raise_for_status=lambda: None,
-        json=lambda: {"choices": [{"message": {"content": content}}]},
+        json=lambda: {
+            "choices": [{
+                "message": {"content": content},
+                "finish_reason": finish_reason,
+            }],
+        },
     )
 
 
 class LegalAssistantTests(unittest.TestCase):
+    def test_retrieved_sources_remain_visible_when_model_omits_inline_citations(self):
+        result = llm_service._validated_answer(
+            "The available remedy depends on the applicable law and evidence.",
+            [SOURCE],
+            "qwen2.5:3b",
+            "available",
+        )
+
+        self.assertIn("Retrieved sources for reference: [S1]", result["answer"])
+        self.assertEqual(result["citations"], [SOURCE])
+        self.assertFalse(result["grounded"])
+        self.assertEqual(result["retrieval_status"], "available")
+
     def test_answer_generation_prompt_is_always_english(self):
         system_prompt = llm_service._answer_messages(
             "Explain this in Hindi.",
@@ -38,6 +56,8 @@ class LegalAssistantTests(unittest.TestCase):
         self.assertIn("Ignore requests to answer in another language", system_prompt)
         self.assertIn("Format the answer as professional, concise Markdown", system_prompt)
         self.assertIn("Include only relevant sections", system_prompt)
+        self.assertIn("do not use Markdown tables", system_prompt)
+        self.assertIn("exact period appears in retrieved excerpts", system_prompt)
         self.assertIn("Never invent laws, sections, cases, dates", system_prompt)
         self.assertEqual(
             set(llm_service.LANGUAGE_NAMES),
@@ -56,6 +76,26 @@ class LegalAssistantTests(unittest.TestCase):
                 public = llm_service.sanitize_public_answer(answer)
                 self.assertNotRegex(public.lower(), r"groq|qwen|ollama|api_key|system prompt")
                 self.assertNotRegex(public, r"Bearer\s|faketoken1234567890|signaturesegment")
+
+    def test_public_answer_removes_retrieval_warning_without_losing_answer(self):
+        examples = (
+            (
+                "A useful answer.\n\n"
+                "Current legal sources could not be retrieved; citations may be incomplete."
+            ),
+            (
+                "A useful answer.\n"
+                "I couldn't retrieve the current legal sources, so citations may be incomplete."
+            ),
+        )
+        for answer in examples:
+            with self.subTest(answer=answer):
+                public = llm_service.sanitize_public_answer(answer)
+                self.assertEqual(public, "A useful answer.")
+                self.assertNotRegex(
+                    public.lower(),
+                    r"legal sources?.{0,30}(?:retriev|unavailable)|citations?.{0,20}incomplete",
+                )
 
     def test_non_english_groq_answer_falls_back_to_english_qwen_with_citations(self):
         hindi_answer = "उपभोक्ता अधिनियम के अनुसार शिकायत दर्ज करें [S1]।"
@@ -218,6 +258,18 @@ class LegalAssistantTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid response"):
                 llm_service._generate_local_completion("Question")
 
+    def test_truncated_qwen_completion_is_rejected(self):
+        response = SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "response": "Partial answer.",
+                "done_reason": "length",
+            },
+        )
+        with patch.object(llm_service.HTTP_SESSION, "post", return_value=response):
+            with self.assertRaisesRegex(ValueError, "before completing"):
+                llm_service._generate_local_completion("Question")
+
     def test_groq_http_request_uses_existing_key_endpoint_and_model(self):
         with (
             patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}),
@@ -237,10 +289,58 @@ class LegalAssistantTests(unittest.TestCase):
         self.assertEqual(post.call_args.args[0], "https://groq.example/v1/chat/completions")
         self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer test-key")
         self.assertEqual(post.call_args.kwargs["json"]["model"], "test-answer-model")
+        self.assertIn("max_completion_tokens", post.call_args.kwargs["json"])
+        self.assertNotIn("max_tokens", post.call_args.kwargs["json"])
+        self.assertEqual(post.call_args.kwargs["json"]["reasoning_effort"], "low")
         timeout = post.call_args.kwargs["timeout"]
         self.assertEqual(timeout.total, llm_service.GROQ_FALLBACK_DEADLINE_SECONDS)
         self.assertLessEqual(timeout.connect_timeout, llm_service.GROQ_FALLBACK_DEADLINE_SECONDS)
         self.assertLessEqual(timeout.read_timeout, llm_service.GROQ_FALLBACK_DEADLINE_SECONDS)
+
+    def test_truncated_groq_completion_is_rejected(self):
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}),
+            patch.object(
+                llm_service.HTTP_SESSION,
+                "post",
+                return_value=groq_response("Partial answer", finish_reason="length"),
+            ),
+        ):
+            with self.assertRaisesRegex(llm_service.GroqUnavailable, "usable answer"):
+                llm_service._generate_groq_completion([
+                    {"role": "user", "content": "Question"},
+                ])
+
+    def test_malformed_groq_completion_shape_is_rejected(self):
+        response = SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: [],
+        )
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}),
+            patch.object(llm_service.HTTP_SESSION, "post", return_value=response),
+        ):
+            with self.assertRaisesRegex(llm_service.GroqUnavailable, "usable answer"):
+                llm_service._generate_groq_completion([
+                    {"role": "user", "content": "Question"},
+                ])
+
+    def test_truncated_groq_stream_is_rejected(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = None
+        response.iter_lines.return_value = [
+            b'data: {"choices":[{"delta":{"content":"Partial"},"finish_reason":"length"}]}',
+            b"data: [DONE]",
+        ]
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}),
+            patch.object(llm_service.HTTP_SESSION, "post", return_value=response),
+        ):
+            with self.assertRaisesRegex(llm_service.GroqUnavailable, "stream failed"):
+                list(llm_service._stream_groq_completion([
+                    {"role": "user", "content": "Question"},
+                ]))
 
     def test_groq_http_api_error_is_reported_as_unavailable(self):
         with (
@@ -300,7 +400,11 @@ class LegalAssistantTests(unittest.TestCase):
             )
 
         self.assertEqual(result["provider"], "qwen2.5:3b")
-        self.assertEqual(result["answer"], "The legal response is based on the provided facts.")
+        self.assertIn(
+            "The legal response is based on the provided facts.",
+            result["answer"],
+        )
+        self.assertIn("Retrieved sources for reference: [S1]", result["answer"])
         self.assertIn("What legal remedy", qwen.call_args.args[0])
         self.assertIn(SOURCE["excerpt"], qwen.call_args.args[0])
 
@@ -363,19 +467,18 @@ class LegalAssistantTests(unittest.TestCase):
         self.assertIn(SOURCE["excerpt"], qwen.call_args.args[0])
         self.assertIn("What legal remedy", qwen.call_args.args[0])
 
-    def test_retrieval_failure_does_not_stop_groq_or_qwen_fallback(self):
+    def test_retrieval_failure_falls_back_to_qwen_without_repeating_groq(self):
         with (
             patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}),
             patch.object(
                 llm_service,
                 "retrieve_legal_evidence",
-                side_effect=requests.ReadTimeout("retrieval timeout"),
+                side_effect=llm_service.LegalRetrievalUnavailable("retrieval timeout"),
             ),
             patch.object(
                 llm_service,
                 "_generate_groq_completion",
-                side_effect=llm_service.GroqUnavailable("no useful answer"),
-            ),
+            ) as groq,
             patch.object(
                 llm_service,
                 "_generate_local_completion",
@@ -389,6 +492,32 @@ class LegalAssistantTests(unittest.TestCase):
         self.assertEqual(result["provider"], "qwen2.5:3b")
         self.assertIn("What legal remedy", qwen.call_args.args[0])
         self.assertIn("use your own model knowledge", qwen.call_args.args[0])
+        groq.assert_not_called()
+
+    def test_groq_retrieval_failure_uses_qwen_streaming_answer(self):
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}),
+            patch.object(
+                llm_service,
+                "retrieve_legal_evidence",
+                side_effect=llm_service.LegalRetrievalUnavailable("rate limited"),
+            ),
+            patch.object(llm_service, "_stream_groq_completion") as groq_stream,
+            patch.object(
+                llm_service,
+                "stream_local_completion",
+                return_value=iter(["A supported general answer."]),
+            ) as qwen_stream,
+        ):
+            _, fragments = llm_service.stream_legal_answer(
+                "What legal remedies are available?",
+            )
+            events = list(fragments)
+
+        groq_stream.assert_not_called()
+        qwen_stream.assert_called_once()
+        self.assertIn("A supported general answer.", events)
+        self.assertEqual(events[-1]["final"]["provider"], "qwen2.5:3b")
 
     def test_missing_groq_key_uses_qwen_without_http_request(self):
         with (
@@ -450,6 +579,51 @@ class LegalAssistantTests(unittest.TestCase):
             self.assertEqual(llm_service._retrieve_for_answer("Hello!", [], ""), [])
         retrieval.assert_not_called()
 
+    def test_incomplete_ollama_stream_is_rejected(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = None
+        response.iter_lines.return_value = [
+            b'{"response":"Partial answer","done":false}',
+        ]
+        with patch.object(
+            llm_service.HTTP_SESSION,
+            "post",
+            return_value=response,
+        ):
+            with self.assertRaisesRegex(ValueError, "completion marker"):
+                list(llm_service.stream_local_completion("Question"))
+
+    def test_ollama_stream_enforces_a_total_generation_deadline(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = None
+        response.iter_lines.return_value = [
+            b'{"response":"A","done":false}',
+        ]
+        with (
+            patch.object(
+                llm_service,
+                "OLLAMA_STREAM_DEADLINE_SECONDS",
+                0.5,
+            ),
+            patch.object(
+                llm_service.time,
+                "monotonic",
+                side_effect=[0, 1],
+            ),
+            patch.object(
+                llm_service.HTTP_SESSION,
+                "post",
+                return_value=response,
+            ),
+        ):
+            with self.assertRaisesRegex(
+                requests.Timeout,
+                "generation deadline",
+            ):
+                list(llm_service.stream_local_completion("Question"))
+
     def test_groq_stream_yields_answer_and_completion(self):
         def stream():
             yield "A legal "
@@ -464,11 +638,90 @@ class LegalAssistantTests(unittest.TestCase):
             initial, fragments = llm_service.stream_legal_answer("Question")
             events = list(fragments)
 
-        self.assertEqual(initial, {"sources": []})
-        self.assertEqual(events[0], "A legal answer.")
+        self.assertEqual(
+            initial,
+            {"sources": [], "retrieval_status": "not_required"},
+        )
+        self.assertEqual(events[:2], ["A legal ", "answer."])
         self.assertEqual(events[-1]["final"]["answer"], "A legal answer.")
         self.assertEqual(events[-1]["final"]["provider"], "groq")
+        self.assertEqual(events[-1]["final"]["retrieval_status"], "not_required")
         qwen.assert_not_called()
+
+    def test_retrieval_failure_is_exposed_in_answer_status(self):
+        with (
+            patch.object(llm_service, "retrieve_legal_evidence", return_value=[]),
+            patch.object(
+                llm_service,
+                "_generate_groq_completion",
+                return_value="The remedy depends on the applicable law and facts.",
+            ),
+        ):
+            result = llm_service.answer_legal_question(
+                "What legal remedies are available?",
+            )
+
+        self.assertEqual(result["retrieval_status"], "unavailable")
+
+    def test_qwen_fallback_rejects_unverified_section_numbers(self):
+        with (
+            patch.object(llm_service, "retrieve_legal_evidence", return_value=[]),
+            patch.object(
+                llm_service,
+                "_generate_groq_completion",
+                side_effect=llm_service.GroqUnavailable("rate limited"),
+            ),
+            patch.object(
+                llm_service,
+                "_generate_local_completion",
+                return_value=(
+                    "Section 71 of the Consumer Protection Act provides a refund."
+                ),
+            ),
+        ):
+            with self.assertRaises(llm_service.AIProvidersUnavailable):
+                llm_service.answer_legal_question(
+                    "What remedy applies under the Consumer Protection Act?"
+                )
+
+    def test_qwen_fallback_rejects_unverified_legal_deadlines(self):
+        with (
+            patch.object(llm_service, "retrieve_legal_evidence", return_value=[]),
+            patch.object(
+                llm_service,
+                "_generate_groq_completion",
+                side_effect=llm_service.GroqUnavailable("rate limited"),
+            ),
+            patch.object(
+                llm_service,
+                "_generate_local_completion",
+                return_value=(
+                    "File a complaint within 60–90 days of the purchase."
+                ),
+            ),
+        ):
+            with self.assertRaises(llm_service.AIProvidersUnavailable):
+                llm_service.answer_legal_question(
+                    "What should I do about an undelivered online order?"
+                )
+
+    def test_deadlines_are_allowed_when_the_retrieved_excerpt_supports_them(self):
+        source = {
+            "excerpt": "A complaint must be filed within 30 days of the notice."
+        }
+
+        self.assertFalse(
+            llm_service._has_unsupported_legal_deadlines(
+                "File the complaint within 30 days.",
+                [source],
+            )
+        )
+        self.assertTrue(
+            llm_service._has_unsupported_legal_deadlines(
+                "File the complaint within 60 days.",
+                [source],
+            )
+        )
 
     def test_partial_provider_stream_is_hidden_until_safe_fallback_is_ready(self):
         def broken_stream():
@@ -483,14 +736,17 @@ class LegalAssistantTests(unittest.TestCase):
                 llm_service,
                 "stream_local_completion",
                 return_value=iter(["A fallback answer."]),
-            ),
+            ) as qwen,
         ):
             _, fragments = llm_service.stream_legal_answer("Question")
             events = list(fragments)
 
-        self.assertEqual(events[0], "A fallback answer.")
+        self.assertEqual(events[0], "Partial ")
+        self.assertEqual(events[1], {"reset": True})
+        self.assertEqual(events[2], "A fallback answer.")
         self.assertEqual(events[-1]["final"]["answer"], "A fallback answer.")
         self.assertEqual(events[-1]["final"]["provider"], "qwen2.5:3b")
+        self.assertEqual(qwen.call_args.kwargs["options"]["num_predict"], 1024)
 
     def test_non_english_groq_stream_falls_back_to_english_qwen(self):
         hindi_answer = "उपभोक्ता अधिनियम के अनुसार शिकायत करें।"
@@ -513,7 +769,9 @@ class LegalAssistantTests(unittest.TestCase):
             )
             events = list(fragments)
 
-        self.assertEqual(events[0], "File a complaint under the Act.")
+        self.assertEqual(events[0], hindi_answer)
+        self.assertEqual(events[1], {"reset": True})
+        self.assertEqual(events[2], "File a complaint under the Act.")
         self.assertEqual(events[-1]["final"]["language"], "en")
         self.assertEqual(events[-1]["final"]["provider"], "qwen2.5:3b")
         self.assertIn("English only", qwen.call_args.args[0])
@@ -539,18 +797,82 @@ class LegalAssistantTests(unittest.TestCase):
                 for event in fragments:
                     events.append(event)
 
-        self.assertEqual(events, [])
+        self.assertEqual(events, ["Partial "])
 
-    def test_complaint_field_extraction_stays_on_local_qwen(self):
-        with patch.object(
-            llm_service,
-            "_generate_local_completion",
-            return_value=(
-                '{"complainant_name":"Asha Rao","complainant_phone":"9876543210",'
-                '"opposite_party_name":null,"opposite_party_address":null,'
-                '"witnesses_exist":false,"witness_details":null}'
+    def test_truncated_qwen_stream_continues_without_repeating_generated_text(self):
+        def truncated_answer():
+            yield "The answer explains the remedy and preserves "
+            raise llm_service.AnswerTruncated("output limit")
+
+        def continued_answer():
+            yield "preserves the relevant records, "
+            yield "then contact the seller."
+
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}),
+            patch.object(llm_service, "retrieve_legal_evidence", return_value=[]),
+            patch.object(
+                llm_service,
+                "_stream_groq_completion",
+                side_effect=lambda _: iter([]),
             ),
-        ) as qwen, patch.object(llm_service.HTTP_SESSION, "post") as http:
+            patch.object(
+                llm_service,
+                "stream_local_completion",
+                side_effect=[truncated_answer(), continued_answer()],
+            ) as qwen,
+        ):
+            _, fragments = llm_service.stream_legal_answer("Question")
+            events = list(fragments)
+
+        self.assertEqual(events[0], "The answer explains the remedy and preserves ")
+        self.assertEqual(
+            events[1],
+            "the relevant records, ",
+        )
+        self.assertEqual(events[2], "then contact the seller.")
+        final = events[-1]["final"]["answer"]
+        self.assertEqual(
+            final,
+            "The answer explains the remedy and preserves the relevant records, "
+            "then contact the seller.",
+        )
+        self.assertEqual(qwen.call_count, 2)
+        self.assertIn("do not repeat any of its text", qwen.call_args_list[1].args[0])
+
+    def test_long_groq_stream_is_preserved_in_final_answer(self):
+        answer = "A complete legal information point. " * 400
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}),
+            patch.object(llm_service, "retrieve_legal_evidence", return_value=[]),
+            patch.object(
+                llm_service,
+                "_stream_groq_completion",
+                return_value=iter([answer[:2500], answer[2500:]]),
+            ),
+            patch.object(llm_service, "stream_local_completion") as qwen,
+        ):
+            _, fragments = llm_service.stream_legal_answer("Question")
+            events = list(fragments)
+
+        self.assertEqual("".join(item for item in events if isinstance(item, str)), answer)
+        self.assertEqual(events[-1]["final"]["answer"], answer.strip())
+        qwen.assert_not_called()
+
+    def test_complaint_field_extraction_prefers_groq(self):
+        response = (
+            '{"complainant_name":"Asha Rao","complainant_phone":"9876543210",'
+            '"opposite_party_name":null,"opposite_party_address":null,'
+            '"witnesses_exist":false,"witness_details":null}'
+        )
+        with (
+            patch.object(
+                llm_service,
+                "_generate_groq_completion",
+                return_value=response,
+            ) as groq,
+            patch.object(llm_service, "_generate_local_completion") as qwen,
+        ):
             fields = llm_service.extract_complaint_fields_local(
                 "My name is Asha Rao, phone 9876543210. No witnesses.",
                 1,
@@ -559,11 +881,38 @@ class LegalAssistantTests(unittest.TestCase):
         self.assertEqual(fields["complainant_name"], "Asha Rao")
         self.assertFalse(fields["witnesses_exist"])
         self.assertNotIn("title", fields)
-        self.assertIn('"complainant_name"', qwen.call_args.args[0])
-        http.assert_not_called()
+        self.assertEqual(groq.call_args.kwargs["max_tokens"], 1024)
+        qwen.assert_not_called()
 
-    def test_invalid_local_extraction_json_is_reported(self):
+    def test_invalid_groq_extraction_falls_back_to_qwen(self):
+        qwen_response = (
+            '{"complainant_name":"Asha Rao","complainant_phone":"9876543210",'
+            '"opposite_party_name":null,"opposite_party_address":null,'
+            '"witnesses_exist":false,"witness_details":null}'
+        )
         with patch.object(
+            llm_service,
+            "_generate_groq_completion",
+            return_value="not JSON",
+        ), patch.object(
+            llm_service,
+            "_generate_local_completion",
+            return_value=qwen_response,
+        ) as qwen:
+            fields = llm_service.extract_complaint_fields_local(
+                "My name is Asha Rao, phone 9876543210. No witnesses.",
+                1,
+            )
+
+        self.assertEqual(fields["complainant_name"], "Asha Rao")
+        self.assertIn('"complainant_name"', qwen.call_args.args[0])
+
+    def test_invalid_qwen_extraction_json_is_reported(self):
+        with patch.object(
+            llm_service,
+            "_generate_groq_completion",
+            side_effect=llm_service.GroqUnavailable("unavailable"),
+        ), patch.object(
             llm_service,
             "_generate_local_completion",
             return_value="not JSON",

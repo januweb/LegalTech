@@ -180,6 +180,15 @@ def store_research_instance(database, user_id, role, question, result):
         "updated_at": now,
         "usable_in_answers": True,
     }
+    refreshable_fields = {
+        "answer",
+        "sources",
+        "confidence",
+        "freshness",
+        "updated_at",
+        "embedding",
+        "embedding_version",
+    }
     try:
         database.learning_records.update_one(
             {"record_id": record_id},
@@ -187,16 +196,11 @@ def store_research_instance(database, user_id, role, question, result):
                 "$setOnInsert": {
                     key: value
                     for key, value in record.items()
-                    if key not in {"updated_at"}
+                    if key not in refreshable_fields
                 },
                 "$set": {
-                    "answer": record["answer"],
-                    "sources": record["sources"],
-                    "confidence": record["confidence"],
-                    "freshness": record["freshness"],
-                    "updated_at": now,
-                    "embedding": record["embedding"],
-                    "embedding_version": record["embedding_version"],
+                    key: record[key]
+                    for key in refreshable_fields
                 },
             },
             upsert=True,

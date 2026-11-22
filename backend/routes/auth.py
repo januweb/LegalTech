@@ -1,13 +1,21 @@
 import base64
+import hashlib
 import os
 import re
+import secrets
+import smtplib
+import ssl
 import jwt
 
 from datetime import datetime, timezone, timedelta
+from email.message import EmailMessage
+from email.utils import parseaddr
+from urllib.parse import urlencode, urljoin, urlparse
 
 from flask import Blueprint, current_app, g, jsonify, request
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
+from redis.exceptions import RedisError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 try:
@@ -277,6 +285,253 @@ def login():
             "status": "error",
             "message": "Could not process login.",
         }), 500
+
+
+PASSWORD_RESET_TTL = timedelta(minutes=30)
+PASSWORD_RESET_REQUEST_LIMIT = 5
+PASSWORD_RESET_CONFIRM_LIMIT = 10
+PASSWORD_RESET_RATE_WINDOW_SECONDS = 3600
+
+
+def _password_reset_mail_settings():
+    host = os.environ.get("SMTP_HOST", "").strip()
+    sender = os.environ.get("SMTP_FROM", "").strip()
+    frontend_base_url = os.environ.get("FRONTEND_BASE_URL", "").strip()
+    username = os.environ.get("SMTP_USERNAME", "").strip()
+    password = os.environ.get("SMTP_PASSWORD", "")
+    if not host or not sender or not frontend_base_url or bool(username) != bool(password):
+        return None
+
+    parsed_sender = parseaddr(sender)[1]
+    parsed_url = urlparse(frontend_base_url)
+    if (
+        not parsed_sender
+        or "\r" in sender
+        or "\n" in sender
+        or parsed_url.scheme not in {"http", "https"}
+        or not parsed_url.netloc
+        or (
+            parsed_url.scheme != "https"
+            and parsed_url.hostname not in {"localhost", "127.0.0.1", "::1"}
+        )
+    ):
+        return None
+
+    try:
+        port = int(os.environ.get("SMTP_PORT", "465"))
+    except ValueError:
+        return None
+    if not 1 <= port <= 65535:
+        return None
+
+    return {
+        "host": host,
+        "port": port,
+        "sender": sender,
+        "username": username,
+        "password": password,
+        "frontend_base_url": frontend_base_url.rstrip("/") + "/",
+        "use_ssl": os.environ.get("SMTP_USE_SSL", "true").strip().lower() in {
+            "1", "true", "yes", "on"
+        },
+    }
+
+
+def _password_reset_rate_limited(action, limit):
+    client = current_app.extensions.get("redis_client")
+    if client is None:
+        current_app.logger.error("Redis is not configured for password-reset rate limiting.")
+        return None
+
+    remote_address = request.remote_addr or "unknown"
+    address_hash = hashlib.sha256(remote_address.encode("utf-8")).hexdigest()
+    key = f"auth:password-reset:{action}:{address_hash}"
+    try:
+        count = client.incr(key)
+        if count == 1:
+            client.expire(key, PASSWORD_RESET_RATE_WINDOW_SECONDS)
+        return count > limit
+    except RedisError:
+        current_app.logger.exception("Password-reset rate limiting is unavailable.")
+        return None
+
+
+def _send_password_reset_email(settings, recipient, token):
+    reset_path = "reset-password?" + urlencode({"token": token})
+    reset_url = urljoin(settings["frontend_base_url"], reset_path)
+    message = EmailMessage()
+    message["Subject"] = "Reset your Legal Tech password"
+    message["From"] = settings["sender"]
+    message["To"] = recipient
+    message.set_content(
+        "We received a request to reset the password for your Legal Tech account.\n\n"
+        f"Use this secure link within 30 minutes:\n{reset_url}\n\n"
+        "This link can be used once. If you did not request a reset, you can ignore this email."
+    )
+
+    timeout = 10
+    if settings["use_ssl"]:
+        with smtplib.SMTP_SSL(
+            settings["host"],
+            settings["port"],
+            timeout=timeout,
+            context=ssl.create_default_context(),
+        ) as client:
+            if settings["username"]:
+                client.login(settings["username"], settings["password"])
+            client.send_message(message)
+        return
+
+    with smtplib.SMTP(settings["host"], settings["port"], timeout=timeout) as client:
+        client.ehlo()
+        client.starttls(context=ssl.create_default_context())
+        client.ehlo()
+        if settings["username"]:
+            client.login(settings["username"], settings["password"])
+        client.send_message(message)
+
+
+@auth_bp.post("/api/auth/password-reset/request")
+def request_password_reset():
+    data = request.get_json(silent=True)
+    email = data.get("email") if isinstance(data, dict) else None
+    if not isinstance(email, str):
+        return jsonify({"status": "error", "message": "Enter a valid email address."}), 400
+    email = email.strip().lower()
+    if len(email) > 255 or not EMAIL_PATTERN.fullmatch(email):
+        return jsonify({"status": "error", "message": "Enter a valid email address."}), 400
+
+    settings = _password_reset_mail_settings()
+    if not settings:
+        current_app.logger.error("Password-reset email is unavailable because SMTP is not configured.")
+        return jsonify({
+            "status": "error",
+            "message": "Password reset is temporarily unavailable. Please try again later.",
+        }), 503
+
+    rate_limited = _password_reset_rate_limited("request", PASSWORD_RESET_REQUEST_LIMIT)
+    if rate_limited is None:
+        return jsonify({
+            "status": "error",
+            "message": "Password reset is temporarily unavailable. Please try again later.",
+        }), 503
+    if rate_limited:
+        return jsonify({
+            "status": "error",
+            "message": "Too many reset requests. Please try again later.",
+        }), 429
+
+    database = current_app.extensions["mongo_db"]
+    try:
+        user = database.users.find_one({"email": email}, {"id": 1, "email": 1})
+        if user:
+            token = secrets.token_urlsafe(32)
+            token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            now = datetime.now(timezone.utc)
+            token_record = {
+                "user_id": user["id"],
+                "token_hash": token_hash,
+                "created_at": now,
+                "expires_at": now + PASSWORD_RESET_TTL,
+            }
+            database.password_reset_tokens.insert_one(token_record)
+            try:
+                _send_password_reset_email(settings, user["email"], token)
+            except (OSError, smtplib.SMTPException, ValueError):
+                current_app.logger.exception("Could not deliver a password-reset email.")
+                database.password_reset_tokens.delete_one({"token_hash": token_hash})
+            else:
+                database.password_reset_tokens.delete_many({
+                    "user_id": user["id"],
+                    "token_hash": {"$ne": token_hash},
+                })
+
+        return jsonify({
+            "status": "success",
+            "message": (
+                "If the address is associated with an account and email delivery succeeds, "
+                "password-reset instructions will arrive shortly."
+            ),
+        }), 202
+    except PyMongoError:
+        current_app.logger.exception("Could not process a password-reset request.")
+        return jsonify({
+            "status": "error",
+            "message": "Password reset is temporarily unavailable. Please try again later.",
+        }), 503
+
+
+@auth_bp.post("/api/auth/password-reset/confirm")
+def confirm_password_reset():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Provide a valid reset request."}), 400
+
+    token = data.get("token")
+    new_password = data.get("password")
+    if not isinstance(token, str) or not 32 <= len(token) <= 128:
+        return jsonify({
+            "status": "error",
+            "message": "This reset link is invalid or has expired. Request a new one.",
+        }), 400
+    if not isinstance(new_password, str) or not 8 <= len(new_password) <= 128:
+        return jsonify({
+            "status": "error",
+            "message": "Password must be between 8 and 128 characters.",
+        }), 400
+
+    rate_limited = _password_reset_rate_limited("confirm", PASSWORD_RESET_CONFIRM_LIMIT)
+    if rate_limited is None:
+        return jsonify({
+            "status": "error",
+            "message": "Password reset is temporarily unavailable. Please request a new link later.",
+        }), 503
+    if rate_limited:
+        return jsonify({
+            "status": "error",
+            "message": "Too many reset attempts. Please try again later.",
+        }), 429
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc)
+    database = current_app.extensions["mongo_db"]
+    try:
+        reset_record = database.password_reset_tokens.find_one_and_update(
+            {
+                "token_hash": token_hash,
+                "expires_at": {"$gt": now},
+                "consumed_at": {"$exists": False},
+            },
+            {"$set": {"consumed_at": now}},
+            return_document=ReturnDocument.BEFORE,
+        )
+        if not reset_record:
+            return jsonify({
+                "status": "error",
+                "message": "This reset link is invalid or has expired. Request a new one.",
+            }), 400
+
+        result = database.users.update_one(
+            {"id": reset_record["user_id"]},
+            {"$set": {"password_hash": generate_password_hash(new_password)}},
+        )
+        if result.matched_count != 1:
+            return jsonify({
+                "status": "error",
+                "message": "This reset link is invalid or has expired. Request a new one.",
+            }), 400
+
+        database.password_reset_tokens.delete_many({"user_id": reset_record["user_id"]})
+        return jsonify({
+            "status": "success",
+            "message": "Your password has been reset. You can now sign in.",
+        }), 200
+    except PyMongoError:
+        current_app.logger.exception("Could not complete a password-reset request.")
+        return jsonify({
+            "status": "error",
+            "message": "Password reset is temporarily unavailable. Please request a new link.",
+        }), 503
 
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB

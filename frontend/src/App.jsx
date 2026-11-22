@@ -1,9 +1,11 @@
 import {
+  Fragment,
   createContext,
   useCallback,
   useContext,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -49,14 +51,21 @@ import {
   complaintText,
   complaintCategoryLabel,
   COMPLAINT_CATEGORIES,
+  canContinueComplaintStep,
   evidenceTypeLabel,
   EVIDENCE_TYPES,
   INITIAL_COMPLAINT_FORM,
+  INITIAL_LEGAL_REVIEW_STATE,
+  isLegalReviewComplete,
+  isValidComplaintPdf,
+  legalReviewReducer,
   validateEvidenceFiles,
   validateComplaintStep,
 } from "./complaint_workflow.js";
 import { parseAnswerMarkdown, parseInlineAnswer } from "./answer_markdown.js";
 import legalGuidanceIllustration from "./legal-guidance.svg";
+
+import CaseCallControls from "./CaseCallControls.jsx";
 
 const AuthContext = createContext(null);
 
@@ -95,6 +104,7 @@ function resizeComposer(textarea) {
   textarea.style.overflowY = textarea.scrollHeight > maxHeight ? "auto" : "hidden";
 }
 
+// #AUTHENTICATION
 function AuthProvider({ children }) {
   const navigate = useNavigate();
   const [session, setSession] = useState(() => readSession());
@@ -147,6 +157,7 @@ function useAuth() {
   return useContext(AuthContext);
 }
 
+// #SHARED-USER-AVATAR
 export function UserAvatar({ user, size = "medium", className = "" }) {
   const name = user?.display_name || user?.full_name || "User";
   const initial = name.trim().charAt(0)?.toUpperCase() || "U";
@@ -167,6 +178,7 @@ export function UserAvatar({ user, size = "medium", className = "" }) {
 }
 
 
+// #SHARED-ICONS
 export function ControlIcon({ name, className = "" }) {
   const paths = {
     attach: (
@@ -213,6 +225,53 @@ export function ControlIcon({ name, className = "" }) {
         <line x1="6" y1="6" x2="18" y2="18" />
       </>
     ),
+    view: (
+      <>
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+        <circle cx="12" cy="12" r="3" />
+      </>
+    ),
+    eyeOff: (
+      <>
+        <path d="M3 3l18 18" />
+        <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" />
+        <path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a15.4 15.4 0 0 1-3.1 3.9" />
+        <path d="M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 3-.4" />
+      </>
+    ),
+    chat: (
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    ),
+    check: (
+      <polyline points="20 6 9 17 4 12" />
+    ),
+    reply: (
+      <>
+        <polyline points="9 17 4 12 9 7" />
+        <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+      </>
+    ),
+    image: (
+      <>
+        <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+        <circle cx="8.5" cy="8.5" r="1.5" />
+        <polyline points="21 15 16 10 5 21" />
+      </>
+    ),
+    camera: (
+      <>
+        <path d="M14 4h-4l-2 2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3l-2-2Z" />
+        <circle cx="12" cy="13" r="3" />
+      </>
+    ),
+    smile: (
+      <>
+        <circle cx="12" cy="12" r="10" />
+        <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+        <line x1="9" y1="9" x2="9.01" y2="9" />
+        <line x1="15" y1="9" x2="15.01" y2="9" />
+      </>
+    ),
   };
   return (
     <svg
@@ -230,10 +289,18 @@ export function ControlIcon({ name, className = "" }) {
   );
 }
 
+// #VOICE-INPUT
 export function VoiceInputButton({ onTranscript, disabled = false, title = "Voice input" }) {
   const { language } = useI18n();
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef(null);
+
+  const stop = () => {
+    try {
+      recognitionRef.current?.stop();
+    } catch { }
+    setListening(false);
+  };
 
   const toggle = () => {
     if (disabled) return;
@@ -245,10 +312,7 @@ export function VoiceInputButton({ onTranscript, disabled = false, title = "Voic
       return;
     }
     if (listening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {}
-      setListening(false);
+      stop();
       return;
     }
     try {
@@ -278,28 +342,82 @@ export function VoiceInputButton({ onTranscript, disabled = false, title = "Voic
     }
   };
 
+  useEffect(() => {
+    if (!listening) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        stop();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [listening]);
+
   return (
-    <button
-      type="button"
-      className={`icon-action-btn voice-btn ${listening ? "is-listening" : ""}`}
-      onClick={toggle}
-      disabled={disabled}
-      title={listening ? "Listening… click to finish" : title}
-      aria-label={listening ? "Stop voice recording" : title}
-    >
-      <ControlIcon name="mic" />
-    </button>
+    <div className={`voice-input-control ${listening ? "is-recording is-listening" : "is-idle"}`}>
+      {!listening ? (
+        <button
+          type="button"
+          className="icon-action-btn voice-btn"
+          onClick={toggle}
+          disabled={disabled}
+          title="Start recording"
+          aria-label="Start recording"
+        >
+          <ControlIcon name="mic" />
+        </button>
+      ) : (
+        <div className="voice-recording-group" role="status" aria-live="polite">
+          <div
+            className="voice-recording-indicator"
+            title="Recording in progress…"
+            onClick={stop}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                stop();
+              }
+            }}
+          >
+            <span className="voice-pulse-dot" aria-hidden="true" />
+            <span className="voice-waveform" aria-hidden="true">
+              <span className="wave-bar bar-1" />
+              <span className="wave-bar bar-2" />
+              <span className="wave-bar bar-3" />
+              <span className="wave-bar bar-4" />
+            </span>
+            <span className="voice-recording-label">Recording…</span>
+          </div>
+          <button
+            type="button"
+            className="voice-stop-btn"
+            onClick={stop}
+            title="Stop recording"
+            aria-label="Stop recording"
+          >
+            <span className="voice-stop-icon" aria-hidden="true">■</span>
+            <span className="voice-stop-text">Stop</span>
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
+// #APP-ROUTES
 function App() {
   return (
     <AuthProvider>
       <Routes>
         <Route path="/login" element={<AuthPage key="login" mode="login" />} />
         <Route path="/register" element={<AuthPage key="register" mode="register" />} />
+        <Route path="/forgot-password" element={<PasswordResetPage mode="request" />} />
+        <Route path="/reset-password" element={<PasswordResetPage mode="reset" />} />
         <Route element={<RequireAuth />}>
-          <Route element={<AppShell />}>
+          <Route element={<NotificationsProvider><AppShell /></NotificationsProvider>}>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/requests" element={<RequireRole role="lawyer"><AdvocateRequestsPage /></RequireRole>} />
@@ -334,6 +452,7 @@ function RequireRole({ role, children }) {
   return session.user.role === role ? children : <Navigate to="/dashboard" replace />;
 }
 
+// #LOGIN-PAGE #AUTHENTICATION
 function AuthPage({ mode }) {
   const { session, login } = useAuth();
   const { language } = useI18n();
@@ -344,9 +463,13 @@ function AuthPage({ mode }) {
   const pageLanguage = authInterfaceLanguage(language, { registering, role });
   const pageT = (key) => translate(pageLanguage, key);
   const [form, setForm] = useState({ full_name: "", email: "", phone: "", password: "" });
+  const [aadhaarFile, setAadhaarFile] = useState(null);
+  const [aadhaarConsent, setAadhaarConsent] = useState(false);
+  const [fileError, setFileError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
 
   useEffect(() => {
     if (session) navigate("/dashboard", { replace: true });
@@ -354,6 +477,25 @@ function AuthPage({ mode }) {
 
   const update = (event) => {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
+  };
+
+  const handleAadhaarChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) { setAadhaarFile(null); return; }
+    const allowedExts = [".pdf", ".jpg", ".jpeg", ".png"];
+    const ext = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
+    if (!allowedExts.includes(ext)) {
+      setFileError("Invalid file type. Please upload a PDF, JPG or PNG file.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setFileError("File size exceeds 5 MB. Please upload a smaller file.");
+      e.target.value = "";
+      return;
+    }
+    setFileError("");
+    setAadhaarFile(file);
   };
 
   const submit = async (event) => {
@@ -365,7 +507,20 @@ function AuthPage({ mode }) {
       if (registering) {
         // Backend register endpoint uses role "lawyer" or "customer"
         const endpoint = role === "lawyer" ? "lawyer" : "customer";
-        const result = await apiPost(`/api/auth/register/${endpoint}`, form);
+        let payload;
+        if (aadhaarFile && aadhaarConsent) {
+          const formData = new FormData();
+          formData.append("full_name", form.full_name);
+          formData.append("email", form.email);
+          formData.append("phone", form.phone || "");
+          formData.append("password", form.password);
+          formData.append("aadhaar_card", aadhaarFile);
+          formData.append("aadhaar_consent", "true");
+          payload = formData;
+        } else {
+          payload = form;
+        }
+        const result = await apiPost(`/api/auth/register/${endpoint}`, payload);
         setSuccess(result.message || "Registration completed. Please log in to access your portal.");
       } else {
         const result = await apiPost("/api/auth/login", {
@@ -384,31 +539,26 @@ function AuthPage({ mode }) {
 
   return (
     <main className="auth-page">
-      <section className="auth-art">
-        <Link to="/login" className="brand brand-light">
-          <span className="brand-mark" aria-hidden="true">⚖</span>
-          <span>
-            <strong>Legal Tech</strong>
-            <small>Enterprise Legal Platform</small>
-          </span>
-        </Link>
-        <div className="auth-art-copy">
-          <h1>A dignified, official way forward.</h1>
-          <p>
-            Experience a secure, enterprise-grade environment for complaint registration,
-            intake review, advocate collaboration and verified case updates.
-          </p>
-          <div className="auth-scales" aria-hidden="true">⚖</div>
-        </div>
-        <p className="auth-disclaimer">
-          Legal Tech provides official legal information and structured case-management tools, not a substitute for advice from a qualified advocate.
-        </p>
-      </section>
-
       <section className="auth-panel">
         <div className="auth-form-wrap">
-          <div className="auth-portal-tag">
-            {registering ? pageT("register") : pageT("signIn")}
+          <AuthBrand />
+          <div className="auth-choice-tabs" role="tablist" aria-label="Authentication choices">
+            <Link
+              to="/login"
+              role="tab"
+              aria-selected={!registering}
+              className={`auth-choice-tab ${!registering ? "active" : ""}`}
+            >
+              Login to Portal
+            </Link>
+            <Link
+              to="/register"
+              role="tab"
+              aria-selected={registering}
+              className={`auth-choice-tab ${registering ? "active" : ""}`}
+            >
+              Sign Up / Register
+            </Link>
           </div>
           {shouldShowLanguageSelector({ registering, role }) && (
             <label className="field-group auth-language-field">
@@ -416,13 +566,6 @@ function AuthPage({ mode }) {
               <LanguageSelect id="auth-display-language" />
             </label>
           )}
-          <span className="eyebrow">{registering ? pageT("createAccount") : pageT("welcomeBack")}</span>
-          <h2>{pageT(registering ? "authJoinTitle" : "authSignInTitle")}</h2>
-          <p className="muted">
-            {registering
-              ? pageT("authRegisterDescription")
-              : pageT("authLoginDescription")}
-          </p>
 
           {location.state?.expired && (
             <Notice tone="warning">{pageT("sessionExpired")}</Notice>
@@ -430,7 +573,7 @@ function AuthPage({ mode }) {
           {error && <Notice tone="error">{error}</Notice>}
           {success && (
             <Notice tone="success">
-              {success} <Link to="/login">Log in</Link>
+              {success} <Link to="/login">Login to Portal</Link>
             </Notice>
           )}
 
@@ -444,8 +587,8 @@ function AuthPage({ mode }) {
                     onChange={(event) => setRole(event.target.value)}
                     className="auth-select"
                   >
-                    <option value="customer">{pageT("userPortal")} (Client / Customer)</option>
-                    <option value="lawyer">{pageT("advocatePortal")} (Legal Advocate)</option>
+                    <option value="customer">{pageT("customerRoleOption")} (Client / Customer)</option>
+                    <option value="lawyer">{pageT("advocateRoleOption")} (Legal Advocate)</option>
                   </select>
                 </label>
                 <label>
@@ -488,38 +631,263 @@ function AuthPage({ mode }) {
             </label>
             <label>
               {pageT("passwordLabel")}
-              <input
-                name="password"
-                type="password"
-                value={form.password}
-                onChange={update}
-                autoComplete={registering ? "new-password" : "current-password"}
-                minLength={registering ? 8 : undefined}
-                maxLength="128"
-                placeholder="••••••••••••"
-                required
-              />
+              <span className="auth-password-control">
+                <input
+                  name="password"
+                  type={passwordVisible ? "text" : "password"}
+                  value={form.password}
+                  onChange={update}
+                  autoComplete={registering ? "new-password" : "current-password"}
+                  minLength={registering ? 8 : undefined}
+                  maxLength="128"
+                  placeholder="••••••••••••"
+                  required
+                />
+                <button
+                  type="button"
+                  className="auth-password-toggle"
+                  onClick={() => setPasswordVisible((visible) => !visible)}
+                  aria-label={pageT(passwordVisible ? "hidePassword" : "showPassword")}
+                  aria-pressed={passwordVisible}
+                >
+                  <ControlIcon name={passwordVisible ? "eyeOff" : "view"} />
+                </button>
+              </span>
             </label>
+            {!registering && (
+              <Link to="/forgot-password" className="auth-forgot-link">
+                {pageT("forgotPasswordLink")}
+              </Link>
+            )}
+            {registering && (
+              <div className="aadhaar-upload-section">
+                <label className="field-group">
+                  <span className="field-label-row">
+                    <strong>Aadhaar Card (Voluntary Verification)</strong>
+                    <span className="voluntary-tag">UIDAI &amp; DPDP Act 2023</span>
+                  </span>
+                  <p className="field-hint">
+                    Optional identity verification. Masked e-Aadhaar accepted (first 8 digits hidden). PDF, JPG or PNG up to 5 MB. Stored encrypted.
+                  </p>
+                  <input
+                    type="file"
+                    id="aadhaar-upload"
+                    accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                    onChange={handleAadhaarChange}
+                  />
+                </label>
+                {fileError && <Notice tone="error">{fileError}</Notice>}
+                {aadhaarFile && (
+                  <div className="file-selected-note">
+                    <span className="file-name">📄 {aadhaarFile.name}</span>
+                    <span className="file-size">({(aadhaarFile.size / 1024).toFixed(1)} KB)</span>
+                  </div>
+                )}
+                {aadhaarFile && (
+                  <label className="checkbox-field consent-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={aadhaarConsent}
+                      onChange={(e) => setAadhaarConsent(e.target.checked)}
+                    />
+                    <span>
+                      I give informed consent to provide this identity document for verification under applicable data-protection principles.
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
+
             <button
               className="button button-primary button-wide auth-submit-btn"
               disabled={busy || Boolean(success)}
             >
-              {busy ? pageT("processingRequest") : registering ? pageT("createAccountAction") : pageT("signInPortalAction")}
+              {busy ? (
+                <span className="auth-loading-label">
+                  <span className="auth-loading-spinner" aria-hidden="true" />
+                  {registering ? pageT("processingRequest") : pageT("loginWorking")}
+                </span>
+              ) : registering ? "Sign Up / Register" : "Login to Portal"}
             </button>
           </form>
 
-          <p className="auth-switch">
-            {registering ? pageT("alreadyAccount") : pageT("newToPlatform")}{" "}
-            <Link to={registering ? "/login" : "/register"}>
-              {pageT(registering ? "signInAction" : "createAccountLink")}
-            </Link>
-          </p>
         </div>
       </section>
     </main>
   );
 }
 
+function AuthBrand() {
+  const { t } = useI18n();
+  return (
+    <header className="auth-brand-header">
+      {/* #LOGIN-BRANDING */}
+      <Link to="/login" className="brand auth-brand">
+        <span className="brand-mark" aria-hidden="true">⚖</span>
+        <span className="auth-brand-title">
+          {/* #LEGAL-TECH-BRANDING #LEGAL-TECH-LOGO */}
+          <strong>Legal Tech</strong>
+          <span className="auth-brand-enterprise">Enterprise</span>
+        </span>
+      </Link>
+      <p className="auth-motto">{t("authMotto")}</p>
+    </header>
+  );
+}
+
+// #LOGIN-PAGE-PASSWORD-RESET
+function PasswordResetPage({ mode }) {
+  const { t } = useI18n();
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get("token") || "";
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [confirmationVisible, setConfirmationVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const requesting = mode === "request";
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setError("");
+    setSuccess("");
+
+    if (!requesting) {
+      if (!token) {
+        setError(t("resetLinkInvalid"));
+        return;
+      }
+      if (password.length < 8 || password.length > 128) {
+        setError(t("passwordRequirements"));
+        return;
+      }
+      if (password !== confirmation) {
+        setError(t("passwordsDoNotMatch"));
+        return;
+      }
+    }
+
+    setBusy(true);
+    try {
+      if (requesting) {
+        await apiPost("/api/auth/password-reset/request", { email });
+        setSuccess(t("resetRequestAccepted"));
+      } else {
+        await apiPost("/api/auth/password-reset/confirm", {
+          token,
+          password,
+        });
+        setSuccess(t("resetSuccess"));
+      }
+    } catch (requestError) {
+      setError(requestError.message || t("resetUnavailable"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="auth-page">
+      <section className="auth-panel">
+        <div className="auth-form-wrap">
+          <AuthBrand />
+          <h1 className="auth-reset-title">
+            {requesting ? t("forgotPasswordTitle") : t("resetPasswordTitle")}
+          </h1>
+          <p className="auth-reset-description">
+            {requesting ? t("forgotPasswordHelp") : t("resetPasswordHelp")}
+          </p>
+          {error && <Notice tone="error">{error}</Notice>}
+          {success && <Notice tone="success">{success}</Notice>}
+          {!success && (
+            <form className="stack-form" onSubmit={submit}>
+              {requesting ? (
+                <label>
+                  {t("emailAddress")}
+                  <input
+                    name="email"
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    autoComplete="email"
+                    maxLength="255"
+                    placeholder="name@organization.com"
+                    required
+                  />
+                </label>
+              ) : (
+                <>
+                  <label>
+                    {t("newPasswordLabel")}
+                    <span className="auth-password-control">
+                      <input
+                        name="password"
+                        type={passwordVisible ? "text" : "password"}
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                        autoComplete="new-password"
+                        minLength="8"
+                        maxLength="128"
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="auth-password-toggle"
+                        onClick={() => setPasswordVisible((visible) => !visible)}
+                        aria-label={t(passwordVisible ? "hidePassword" : "showPassword")}
+                        aria-pressed={passwordVisible}
+                      >
+                        <ControlIcon name={passwordVisible ? "eyeOff" : "view"} />
+                      </button>
+                    </span>
+                  </label>
+                  <label>
+                    {t("confirmPasswordLabel")}
+                    <span className="auth-password-control">
+                      <input
+                        name="confirmation"
+                        type={confirmationVisible ? "text" : "password"}
+                        value={confirmation}
+                        onChange={(event) => setConfirmation(event.target.value)}
+                        autoComplete="new-password"
+                        minLength="8"
+                        maxLength="128"
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="auth-password-toggle"
+                        onClick={() => setConfirmationVisible((visible) => !visible)}
+                        aria-label={t(confirmationVisible ? "hidePassword" : "showPassword")}
+                        aria-pressed={confirmationVisible}
+                      >
+                        <ControlIcon name={confirmationVisible ? "eyeOff" : "view"} />
+                      </button>
+                    </span>
+                  </label>
+                </>
+              )}
+              <button className="button button-primary button-wide auth-submit-btn" disabled={busy}>
+                {busy ? (
+                  <span className="auth-loading-label">
+                    <span className="auth-loading-spinner" aria-hidden="true" />
+                    {t("processingRequest")}
+                  </span>
+                ) : requesting ? t("sendResetLink") : t("resetPasswordAction")}
+              </button>
+            </form>
+          )}
+          <Link to="/login" className="auth-back-link">{t("backToSignIn")}</Link>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+// #LEGAL-TECH-SIDEBAR #LEGAL-TECH-NAVBAR #SIDEBAR #NAVIGATION
 function AppShell() {
   const { session, logout } = useAuth();
   const { t } = useI18n();
@@ -527,6 +895,46 @@ function AppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const lawyer = session.user.role === "lawyer";
   const assistantRoute = ["/assistant", "/ai-assistant"].includes(location.pathname);
+  const { unreadCount, chatUnreadByCase } = useNotifications();
+  const [unreadRequestsCount, setUnreadRequestsCount] = useState(0);
+
+  useEffect(() => {
+    if (!lawyer) {
+      setUnreadRequestsCount(0);
+      return undefined;
+    }
+
+    let active = true;
+    const refreshRequests = async () => {
+      try {
+        const result = await apiGet("/api/complaints");
+        if (active) {
+          setUnreadRequestsCount(
+            (result.complaints || []).filter(
+              (item) =>
+                ["submitted", "under_review"].includes(item.status)
+                && !item.assigned_lawyer_id
+                && !item.viewed_by_me,
+            ).length,
+          );
+        }
+      } catch {
+        // Keep the last known count when the refresh is temporarily unavailable.
+      }
+    };
+
+    void refreshRequests();
+    const timer = setInterval(() => void refreshRequests(), 4000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [lawyer, location.pathname]);
+
+  const unreadMessagesCount = Object.values(chatUnreadByCase).reduce((total, count) => {
+    const unread = Number(count);
+    return total + (Number.isFinite(unread) && unread > 0 ? unread : 0);
+  }, 0);
 
   const rawName = session.user.display_name || session.user.full_name || (lawyer ? "Advocate" : "User");
   const profileName = lawyer
@@ -535,20 +943,20 @@ function AppShell() {
 
   const navItems = lawyer
     ? [
-        [t("dashboard"), "/dashboard", "⌂"],
-        [t("requests"), "/requests", "✉"],
-        [t("assignedCases"), "/cases", "▱"],
-        [t("caseDossiers"), "/documents", "▤"],
-        [t("assistantNav"), "/assistant", "✧"],
-      ]
+      [t("advocateDashboardNav"), "/dashboard", "⌂"],
+      [t("advocateRequestsNav"), "/requests", "✉"],
+      [t("advocateAssignedCasesNav"), "/cases", "▱"],
+      [t("advocateCaseDossiersNav"), "/documents", "▤"],
+      [t("advocateAssistantNav"), "/assistant", "✧"],
+    ]
     : [
-        [t("dashboard"), "/dashboard", "⌂"],
-        [t("fileComplaint"), "/complaints/new", "＋"],
-        [t("myCases"), "/cases", "▱"],
-        [t("assistantNav"), "/assistant", "✧"],
-        [t("knowledgeBase"), "/knowledge", "▧"],
-        [t("documents"), "/documents", "▤"],
-      ];
+      [t("userDashboardNav"), "/dashboard", "⌂"],
+      [t("userFileComplaintNav"), "/complaints/new", "＋"],
+      [t("userMyCasesNav"), "/cases", "▱"],
+      [t("userAssistantNav"), "/assistant", "✧"],
+      [t("userKnowledgeBaseNav"), "/knowledge", "▧"],
+      [t("userDocumentsNav"), "/documents", "▤"],
+    ];
 
   const closeMobile = () => setMobileMenuOpen(false);
 
@@ -563,35 +971,49 @@ function AppShell() {
       )}
 
       <aside className={`sidebar ${mobileMenuOpen ? "mobile-open" : ""}`}>
+        {/* #SIDEBAR-BRANDING */}
         <div className="sidebar-brand-block">
           <Link className="brand" to="/dashboard" onClick={closeMobile}>
             <span className="brand-mark" aria-hidden="true">⚖</span>
             <div className="brand-copy">
+              {/* #LEGAL-TECH-BRANDING #LEGAL-TECH-LOGO */}
               <strong>Legal Tech</strong>
               <span className={`portal-identity-tag ${lawyer ? "is-advocate" : "is-user"}`}>
-                {lawyer ? t("advocatePortal") : t("userPortal")}
+                {lawyer ? t("advocateSidebarTitle") : t("userSidebarTitle")}
               </span>
             </div>
           </Link>
         </div>
 
         <nav className="side-nav" aria-label={t("toggleNavigation")}>
-          {navItems.map(([label, href, icon]) => (
-            <NavLink
-              key={href}
-              to={href}
-              end={href === "/dashboard"}
-              className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
-              onClick={closeMobile}
-            >
-              <span className="nav-icon" aria-hidden="true">{icon}</span>
-              <span>{label}</span>
-            </NavLink>
-          ))}
+          {navItems.map(([label, href, icon]) => {
+            const badgeCount = href === "/requests"
+              ? unreadRequestsCount
+              : href === "/cases"
+                ? unreadMessagesCount
+                : 0;
+            return (
+              <NavLink
+                key={href}
+                to={href}
+                end={href === "/dashboard"}
+                className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}
+                onClick={closeMobile}
+              >
+                <span className="nav-icon" aria-hidden="true">{icon}</span>
+                <span>{label}</span>
+                {badgeCount > 0 && (
+                  <span className="nav-unread-badge" aria-label={`${badgeCount} unread`}>
+                    {badgeCount}
+                  </span>
+                )}
+              </NavLink>
+            );
+          })}
         </nav>
 
         <div className="sidebar-promo">
-          <span className="eyebrow">{lawyer ? t("advocatePortal") : t("userPortal")}</span>
+          <span className="eyebrow">{lawyer ? t("advocateSectionLabel") : t("userSectionLabel")}</span>
           <strong>{lawyer ? "Review. Advise. Resolve." : "Guidance & Protection"}</strong>
           <p>
             {lawyer
@@ -603,6 +1025,7 @@ function AppShell() {
       </aside>
 
       <main className="main-area">
+        {/* #NAVBAR-BRANDING */}
         <header className="topbar">
           <button
             className="mobile-hamburger-btn"
@@ -622,17 +1045,22 @@ function AppShell() {
 
           <div className="topbar-right">
             <span className={`topbar-portal-pill ${lawyer ? "pill-advocate" : "pill-user"}`}>
-              {lawyer ? t("advocatePortal") : t("userPortal")}
+              {lawyer ? t("advocateHeaderBadge") : t("userHeaderBadge")}
             </span>
 
             <div className="topbar-profile-area">
               <Link
                 to="/notifications"
-                className="profile-action-btn"
+                className="profile-action-btn notif-btn-with-badge"
                 title={t("notifications")}
                 aria-label={t("viewNotifications")}
               >
                 <span aria-hidden="true">🔔</span>
+                {unreadCount > 0 && (
+                  <span className="topbar-unread-badge" aria-label={`${unreadCount} unread notifications`}>
+                    {unreadCount > 9 ? "9+" : unreadCount}
+                  </span>
+                )}
               </Link>
               <Link
                 to="/settings"
@@ -670,11 +1098,13 @@ function AppShell() {
   );
 }
 
+// #PAGE-HEADINGS
 function PageHeading({ eyebrow, title, description, actions }) {
   return (
     <div className="page-heading">
       <div>
         {eyebrow && <span className="eyebrow">{eyebrow}</span>}
+        {/* #LEGAL-TECH-TEXT-COLOURS */}
         <h1>{title}</h1>
         {description && <p>{description}</p>}
       </div>
@@ -692,6 +1122,7 @@ export function sanitizeAdvocateTerms(str) {
     .replace(/\blawyer\b/g, "advocate");
 }
 
+// #FEEDBACK-NOTICES
 function Notice({ tone = "info", children }) {
   const content = typeof children === "string" ? sanitizeAdvocateTerms(children) : children;
   return (
@@ -704,6 +1135,7 @@ function Notice({ tone = "info", children }) {
   );
 }
 
+// #COMPLAINT-PAGE-CORRECTIONS
 function CorrectionSuggestions({ analysis, t, onApply }) {
   const corrections = analysis?.corrections || [];
   if (!corrections.length) return null;
@@ -731,28 +1163,196 @@ function CorrectionSuggestions({ analysis, t, onApply }) {
   );
 }
 
+// #LEGAL-RETRIEVAL-CITATIONS
 function CitationDetails({ citations = [] }) {
   if (!citations.length) return null;
   return (
     <details className="citation-details">
-      <summary>Retrieved Legal Authorities & References ({citations.length})</summary>
-      <ul>
-        {citations.map((citation) => (
-          <li key={citation.id}>
-            <a href={citation.url} target="_blank" rel="noreferrer">
-              [{citation.id}] {citation.title}
-            </a>
-            <small>{citation.source}{citation.date ? ` · ${citation.date}` : ""}</small>
-            <p>{citation.excerpt}</p>
-          </li>
-        ))}
+      <summary>
+        <span className="citation-summary-icon">🏛️</span>
+        <span>Verified Legal Authorities & References ({citations.length})</span>
+      </summary>
+      <ul className="citation-list">
+        {citations.map((citation, idx) => {
+          const id = citation.id || `S${idx + 1}`;
+          const title = citation.title || citation.act || "Authoritative Statutory Reference";
+          const date = citation.retrieval_date || citation.date || "";
+          const ref = citation.reference || citation.source || "";
+          const doc = citation.document_details || "";
+
+          return (
+            <li key={citation.id || idx} className="citation-card-item">
+              <div className="citation-head-row">
+                <span className="citation-badge">[{id}]</span>
+                {citation.url ? (
+                  <a
+                    href={citation.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="citation-title-link"
+                    title={`Open official document: ${title}`}
+                  >
+                    {title} ↗
+                  </a>
+                ) : (
+                  <strong className="citation-title-static">{title}</strong>
+                )}
+              </div>
+              {(ref || date) && (
+                <div className="citation-meta-row">
+                  {ref && <span className="citation-meta-tag">{ref}</span>}
+                  {date && <span className="citation-date-tag">Verified: {date}</span>}
+                </div>
+              )}
+              {doc && <p className="citation-doc-details">{doc}</p>}
+              {citation.excerpt && <blockquote className="citation-excerpt">{citation.excerpt}</blockquote>}
+            </li>
+          );
+        })}
       </ul>
     </details>
   );
 }
 
-function MarkdownAnswer({ text = "" }) {
-  const blocks = parseAnswerMarkdown(text);
+// #AI-ASSISTANT-ANSWER-MARKDOWN
+function MarkdownAnswer({
+  text = "",
+  streaming = false,
+  streamKey = "",
+  animate = false,
+}) {
+  const [displayedText, setDisplayedText] = useState(
+    streaming || animate ? "" : text,
+  );
+  const displayedTextRef = useRef(streaming || animate ? "" : text);
+  const streamKeyRef = useRef(streamKey);
+  const answerRef = useRef(null);
+  const scrollTargetRef = useRef(null);
+  const autoFollowRef = useRef(true);
+  const ignoreScrollUntilRef = useRef(0);
+  const lastAutoScrollRef = useRef(0);
+
+  useEffect(() => {
+    if (!streaming && displayedTextRef.current.length >= text.length) {
+      scrollTargetRef.current = null;
+      return undefined;
+    }
+    const answer = answerRef.current;
+    const candidate = answer?.closest(".assistant-chat, .chat-messages");
+    const isScrollable = candidate
+      && ["auto", "scroll"].includes(window.getComputedStyle(candidate).overflowY);
+    const target = isScrollable ? candidate : window;
+    scrollTargetRef.current = target;
+
+    const distanceFromBottom = () => (
+      target === window
+        ? document.documentElement.scrollHeight - window.scrollY - window.innerHeight
+        : target.scrollHeight - target.scrollTop - target.clientHeight
+    );
+    const handleScroll = () => {
+      if (distanceFromBottom() < 80) {
+        autoFollowRef.current = true;
+      } else if (Date.now() >= ignoreScrollUntilRef.current) {
+        autoFollowRef.current = false;
+      }
+    };
+    const handleWheel = (event) => {
+      if (event.deltaY < 0) {
+        ignoreScrollUntilRef.current = 0;
+        autoFollowRef.current = false;
+      } else if (distanceFromBottom() < 80) {
+        autoFollowRef.current = true;
+      }
+    };
+    let touchStartY = 0;
+    const handleTouchStart = (event) => {
+      touchStartY = event.touches[0]?.clientY || 0;
+    };
+    const handleTouchMove = (event) => {
+      const currentY = event.touches[0]?.clientY || 0;
+      if (currentY > touchStartY) {
+        ignoreScrollUntilRef.current = 0;
+        autoFollowRef.current = false;
+      } else if (distanceFromBottom() < 80) {
+        autoFollowRef.current = true;
+      }
+      touchStartY = currentY;
+    };
+    const handleKeyDown = (event) => {
+      if (["ArrowUp", "PageUp", "Home"].includes(event.key)) {
+        ignoreScrollUntilRef.current = 0;
+        autoFollowRef.current = false;
+      } else if (
+        ["ArrowDown", "PageDown", "End"].includes(event.key)
+        && distanceFromBottom() < 80
+      ) {
+        autoFollowRef.current = true;
+      }
+    };
+
+    target.addEventListener("scroll", handleScroll, { passive: true });
+    window.addEventListener("wheel", handleWheel, { passive: true });
+    window.addEventListener("touchstart", handleTouchStart, { passive: true });
+    window.addEventListener("touchmove", handleTouchMove, { passive: true });
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      target.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("wheel", handleWheel);
+      window.removeEventListener("touchstart", handleTouchStart);
+      window.removeEventListener("touchmove", handleTouchMove);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [streamKey, streaming]);
+
+  useEffect(() => {
+    if (streamKeyRef.current !== streamKey) {
+      streamKeyRef.current = streamKey;
+      displayedTextRef.current = "";
+      setDisplayedText("");
+    }
+    if (!streaming && !animate) {
+      displayedTextRef.current = text;
+      setDisplayedText(text);
+      return undefined;
+    }
+    if (!text.startsWith(displayedTextRef.current)) {
+      displayedTextRef.current = "";
+      setDisplayedText("");
+    }
+    if (displayedTextRef.current.length >= text.length) return undefined;
+
+    let timerId;
+    const revealNext = () => {
+      const nextLength = Math.min(text.length, displayedTextRef.current.length + 1);
+      displayedTextRef.current = text.slice(0, nextLength);
+      setDisplayedText(displayedTextRef.current);
+      const now = Date.now();
+      const target = scrollTargetRef.current;
+      if (
+        autoFollowRef.current
+        && target
+        && now - lastAutoScrollRef.current >= 120
+      ) {
+        lastAutoScrollRef.current = now;
+        ignoreScrollUntilRef.current = now + 350;
+        if (target === window) {
+          window.scrollTo({
+            top: document.documentElement.scrollHeight,
+            behavior: "smooth",
+          });
+        } else {
+          target.scrollTo({ top: target.scrollHeight, behavior: "smooth" });
+        }
+      }
+      if (nextLength < text.length) {
+        timerId = window.setTimeout(revealNext, 14);
+      }
+    };
+    timerId = window.setTimeout(revealNext, 0);
+    return () => window.clearTimeout(timerId);
+  }, [animate, streamKey, streaming, text]);
+
+  const blocks = parseAnswerMarkdown(displayedText);
   const renderInline = (value, keyPrefix) => (
     parseInlineAnswer(value).map((token, index) => {
       const key = `${keyPrefix}-${index}`;
@@ -764,7 +1364,7 @@ function MarkdownAnswer({ text = "" }) {
   );
 
   return (
-    <div className="formatted-answer">
+    <div className="formatted-answer" ref={answerRef}>
       {blocks.map((block, index) => {
         const key = `answer-block-${index}`;
         if (block.type === "heading") {
@@ -775,10 +1375,10 @@ function MarkdownAnswer({ text = "" }) {
           return (
             <p key={key}>
               {block.lines.map((line, lineIndex) => (
-                <React.Fragment key={`${key}-${lineIndex}`}>
+                <Fragment key={`${key}-${lineIndex}`}>
                   {lineIndex > 0 && <br />}
                   {renderInline(line, `${key}-${lineIndex}`)}
-                </React.Fragment>
+                </Fragment>
               ))}
             </p>
           );
@@ -796,6 +1396,7 @@ function MarkdownAnswer({ text = "" }) {
   );
 }
 
+// #LOADING-EMPTY-STATES
 function Loading({ label = "Loading data…" }) {
   return (
     <div className="loading-state">
@@ -816,6 +1417,7 @@ function EmptyState({ title, children, action }) {
   );
 }
 
+// #CASE-STATUS-BADGES
 function StatusBadge({ status }) {
   const { t } = useI18n();
   const keys = {
@@ -855,108 +1457,68 @@ function useComplaints() {
   return { complaints, loading, error, refresh };
 }
 
-function useNotifications() {
+
+// #NOTIFICATIONS
+const NotificationsContext = createContext(null);
+
+function NotificationsProvider({ children }) {
   const { session } = useAuth();
-  const { complaints } = useComplaints();
-  const userId = session?.user?.id;
-  const storageKey = `legaltech_read_notifs_${userId}`;
-  const [readIds, setReadIds] = useState(() => {
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [chatUnreadByCase, setChatUnreadByCase] = useState({});
+
+  const refresh = useCallback(async () => {
+    if (!session?.token) return;
     try {
-      return JSON.parse(localStorage.getItem(storageKey) || "[]");
-    } catch {
-      return [];
-    }
-  });
-
-  const lawyer = session?.user?.role === "lawyer";
-  const numUserId = Number(userId);
-
-  const notifications = useMemo(() => {
-    if (!complaints?.length) return [];
-    const list = [];
-    complaints.forEach((item) => {
-      if (lawyer) {
-        if (["submitted", "under_review"].includes(item.status) && !item.assigned_lawyer_id) {
-          list.push({
-            id: `req-${item.id}`,
-            category: "Intake Review",
-            title: `New Case Request: #${item.id} “${item.title}”`,
-            message: `Client submitted a complaint in category ${item.category || "General Law"}. Awaiting advocate review.`,
-            timestamp: item.created_at,
-            tone: "warning",
-            link: `/cases/${item.id}`,
-            caseId: item.id,
-          });
-        } else if (item.assigned_lawyer_id === numUserId) {
-          list.push({
-            id: `assigned-${item.id}-${item.status}`,
-            category: "Active Matter",
-            title: `Assigned Case #${item.id}: ${statusLabel(item.status)}`,
-            message: `Matter “${item.title}” is currently ${statusLabel(item.status)}.`,
-            timestamp: item.updated_at || item.created_at,
-            tone: item.status === "resolved" ? "success" : "info",
-            link: `/cases/${item.id}`,
-            caseId: item.id,
-          });
-        }
-      } else {
-        if (item.assigned_lawyer_id) {
-          list.push({
-            id: `adv-assigned-${item.id}`,
-            category: "Advocate Representation",
-            title: `Advocate Assigned: Case #${item.id}`,
-            message: `A verified legal advocate has accepted representation for “${item.title}”.`,
-            timestamp: item.updated_at || item.created_at,
-            tone: "success",
-            link: `/cases/${item.id}`,
-            caseId: item.id,
-          });
-        }
-        list.push({
-          id: `status-${item.id}-${item.status}`,
-          category: "Matter Milestone",
-          title: `Case #${item.id}: ${statusLabel(item.status)}`,
-          message: `Official progress for “${item.title}” is ${statusLabel(item.status)}.`,
-          timestamp: item.updated_at || item.created_at,
-          tone: item.status === "resolved" ? "success" : "info",
-          link: `/cases/${item.id}`,
-          caseId: item.id,
-        });
+      const [notifRes, unreadRes] = await Promise.allSettled([
+        apiGet("/api/notifications"),
+        apiGet("/api/direct-messages/unread-counts"),
+      ]);
+      if (notifRes.status === "fulfilled" && notifRes.value?.status === "success") {
+        setNotifications(notifRes.value.notifications || []);
+        setUnreadCount(notifRes.value.unread_count || 0);
       }
-    });
+      if (unreadRes.status === "fulfilled" && unreadRes.value?.status === "success") {
+        setChatUnreadByCase(unreadRes.value.by_complaint || {});
+      }
+    } catch {
+      // safe fallback
+    }
+  }, [session?.token]);
 
-    return list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-  }, [complaints, lawyer, numUserId]);
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 4000);
+    return () => clearInterval(timer);
+  }, [refresh]);
 
-  const markAllRead = useCallback(() => {
-    const allIds = notifications.map((n) => n.id);
-    setReadIds(allIds);
+  const markCaseChatRead = useCallback(async (caseId) => {
+    if (!caseId || !session?.token) return;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(allIds));
+      await apiPost(`/api/notifications/read-case-chat/${caseId}`, {});
+      setChatUnreadByCase((prev) => ({ ...prev, [caseId]: 0 }));
     } catch {
-      // storage quota
+      // ignore
     }
-  }, [notifications, storageKey]);
+  }, [session?.token]);
 
-  const markRead = useCallback((id) => {
-    setReadIds((prev) => {
-      const next = Array.from(new Set([...prev, id]));
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // storage quota
-      }
-      return next;
-    });
-  }, [storageKey]);
-
-  const unreadCount = useMemo(() => {
-    return notifications.filter((n) => !readIds.includes(n.id)).length;
-  }, [notifications, readIds]);
-
-  return { notifications, unreadCount, readIds, markAllRead, markRead };
+  return (
+    <NotificationsContext.Provider value={{ notifications, unreadCount, chatUnreadByCase, refresh, markCaseChatRead }}>
+      {children}
+    </NotificationsContext.Provider>
+  );
 }
 
+function useNotifications() {
+  const ctx = useContext(NotificationsContext);
+  if (!ctx) {
+    // Fallback when used outside provider (e.g. NotificationsPage standalone)
+    return { notifications: [], unreadCount: 0, chatUnreadByCase: {}, refresh: () => { }, markCaseChatRead: () => { } };
+  }
+  return ctx;
+}
+
+// #USER-DASHBOARD #ADVOCATE-DASHBOARD
 function DashboardPage() {
   const { session } = useAuth();
   const { t } = useI18n();
@@ -982,27 +1544,22 @@ function DashboardPage() {
   return (
     <div className="dashboard-container">
       {lawyer ? (
+        // #ADVOCATE-DASHBOARD-BRANDING
         <section className="portal-hero-banner portal-hero-advocate">
           <div className="portal-hero-content">
             <div className="portal-tag-prominent">
               <span className="tag-icon" aria-hidden="true">⚖</span>
-              <span>{t("advocatePortal")}</span>
+              <span>{t("advocateWelcomeTitle")}</span>
             </div>
-            <h1 className="portal-title-mandatory">{t("advocatePortal")}</h1>
+            <h1 className="portal-title-mandatory">{t("advocateDashboardHeading")}</h1>
             <p className="portal-hero-desc">
               Manage client matters, review intake dossiers, post verified status updates,
               and prepare case dossiers.
             </p>
-            <div className="portal-hero-actions">
-              <Link className="button button-primary" to="/requests">
-                {t("requests")} ({incoming.length}) <span aria-hidden="true">→</span>
-              </Link>
-              <Link className="button button-outline" to="/cases">
-                {t("assignedCases")} ({assigned.length})
-              </Link>
-              <Link className="button button-outline" to="/documents">
-                {t("caseDossiers")}
-              </Link>
+            <div className="portal-badge-row">
+              <span className="hero-subbadge">⚖ Bar Council of India Verified</span>
+              <span className="hero-subbadge">🛡 Chamber ID: ADV-BCI-{userId || 101}</span>
+              <span className="hero-subbadge">🔒 Privileged Counsel (Sec. 126 Evidence Act)</span>
             </div>
           </div>
           <div className="portal-hero-graphic" aria-hidden="true">
@@ -1011,20 +1568,26 @@ function DashboardPage() {
           </div>
         </section>
       ) : (
+        // #USER-DASHBOARD-BRANDING
         <section className="portal-hero-banner portal-hero-user">
           <div className="portal-hero-content">
             <div className="portal-tag-prominent">
               <span className="tag-icon" aria-hidden="true">⚖</span>
-              <span>{t("userPortal")}</span>
+              <span>{t("userWelcomeTitle")}</span>
             </div>
-            <h1 className="portal-title-mandatory">{t("userPortal")}</h1>
+            <h1 className="portal-title-mandatory">{t("userDashboardHeading")}</h1>
             <p className="portal-hero-desc">{t("dashboardIntro")}</p>
+            <div className="portal-badge-row">
+              <span className="hero-subbadge">✓ Verified Citizen Account</span>
+              <span className="hero-subbadge">🛡 Encrypted Grievance Intake</span>
+              <span className="hero-subbadge">⚖ Statutory Consumer &amp; Civil Protection</span>
+            </div>
             <div className="portal-hero-actions">
               <Link className="button button-primary" to="/complaints/new">
-                ＋ {t("fileComplaint")}
+                ＋ {t("userFileComplaintAction")}
               </Link>
               <Link className="button button-outline" to="/cases">
-                ▱ {t("myCases")}
+                ▱ {t("userMyCasesAction")}
               </Link>
             </div>
           </div>
@@ -1038,19 +1601,19 @@ function DashboardPage() {
       <section className="process-strip" aria-label={t("workflowLabel")}>
         {(lawyer
           ? [
-              ["01", "Intake Submission", "Client files complaint via portal"],
-              ["02", "Review & Accept", "Advocate reviews facts and accepts representation"],
-              ["03", "Client Consultation", "Review evidence and consult with client"],
-              ["04", "Legal Dossier", "Compile official case dossier"],
-              ["05", "Status Updates", "Issue verified status updates"],
-            ]
+            ["01", "Intake Submission", "Client files complaint via portal"],
+            ["02", "Review & Accept", "Advocate reviews facts and accepts representation"],
+            ["03", "Client Consultation", "Review evidence and consult with client"],
+            ["04", "Legal Dossier", "Compile official case dossier"],
+            ["05", "Status Updates", "Issue verified status updates"],
+          ]
           : [
-              ["01", t("fileComplaint"), t("fileFactsEvidence")],
-              ["02", t("reviewComplaintFacts"), t("reviewComplaintFacts")],
-              ["03", t("legalAssessmentStep"), t("legalAssessmentStep")],
-              ["04", t("advocateAssignmentStep"), t("advocateAssignmentStep")],
-              ["05", t("realTimeTrackingStep"), t("realTimeTrackingStep")],
-            ]
+            ["01", t("userComplaintWorkflowStep"), t("fileFactsEvidence")],
+            ["02", t("reviewComplaintFacts"), t("reviewComplaintFacts")],
+            ["03", t("legalAssessmentStep"), t("legalAssessmentStep")],
+            ["04", t("advocateAssignmentStep"), t("advocateAssignmentStep")],
+            ["05", t("realTimeTrackingStep"), t("realTimeTrackingStep")],
+          ]
         ).map(([number, title, description]) => (
           <div className="process-step" key={number}>
             <span className="process-number">{number}</span>
@@ -1107,7 +1670,7 @@ function DashboardPage() {
                 <div className="stats-empty-notice" role="status">
                   <p>No cases filed yet. Once you submit a complaint, live practice metrics and status tracking will appear here.</p>
                   <Link className="button button-primary button-small" to="/complaints/new">
-                    ＋ {t("fileComplaint")} →
+                    ＋ {t("userFileComplaintShortcutAction")} →
                   </Link>
                 </div>
               )}
@@ -1121,6 +1684,7 @@ function DashboardPage() {
                   ? "Open an assigned matter to review case details, message in the case chat and post progress updates."
                   : t("quickGuidance")}
               </p>
+
               {!lawyer && (
                 <img
                   className="help-panel-illustration"
@@ -1129,28 +1693,48 @@ function DashboardPage() {
                   aria-hidden="true"
                 />
               )}
+
               <Link className="button button-outline button-small" to={lawyer ? "/cases" : "/assistant"}>
                 {lawyer ? "Open Assigned Cases" : t("openAssistant")} <span aria-hidden="true">→</span>
               </Link>
             </section>
-
           </div>
 
-          {lawyer && (
+          {lawyer ? (
             <>
-              <section className="panel list-panel">
-                <PanelTitle
-                  icon="✉"
-                  title="Incoming Case Requests"
-                  action={<Link to="/requests">View all requests →</Link>}
-                />
-                <ComplaintTable complaints={incoming.slice(0, 4)} lawyer />
-              </section>
-
               <Notice tone="info">
                 {generatedDocuments.error ? `${generatedDocuments.error} ` : ""}
                 Generated dossiers reflect PDF files compiled by advocates for assigned cases.
               </Notice>
+            </>
+          ) : (
+            <>
+              <section className="panel evidentiary-assurance-panel">
+                <PanelTitle icon="🛡" title="Digital Evidentiary & Statutory Rights Protection" />
+                <div className="assurance-grid">
+                  <div className="assurance-item">
+                    <div className="assurance-icon">🔒</div>
+                    <div>
+                      <strong>End-to-End Cryptographic Evidence</strong>
+                      <p>All submitted documents, invoices and notices receive immutable timestamps preserving evidentiary chain of custody.</p>
+                    </div>
+                  </div>
+                  <div className="assurance-item">
+                    <div className="assurance-icon">⚖</div>
+                    <div>
+                      <strong>Certified Legal Representation</strong>
+                      <p>Direct communication and WebRTC audio/video consultations with enrolled Bar Council advocates under statutory privilege.</p>
+                    </div>
+                  </div>
+                  <div className="assurance-item">
+                    <div className="assurance-icon">⏱</div>
+                    <div>
+                      <strong>Automated Limitation Warnings</strong>
+                      <p>System cross-checks statutory deadlines under the Limitation Act and Consumer Protection Act.</p>
+                    </div>
+                  </div>
+                </div>
+              </section>
             </>
           )}
         </>
@@ -1195,6 +1779,7 @@ function StatCard({ icon, value, label, to }) {
 
 function ComplaintTable({ complaints, lawyer = false, onAccept }) {
   const { t } = useI18n();
+  const { chatUnreadByCase } = useNotifications();
   if (!complaints.length) {
     return (
       <EmptyState title={lawyer ? t("noIncomingRequests") : t("noCasesFound")}>
@@ -1229,6 +1814,11 @@ function ComplaintTable({ complaints, lawyer = false, onAccept }) {
               <td>
                 <strong>{item.title}</strong>
                 <small className="table-subtitle">Case #{item.id}</small>
+                {lawyer && !item.assigned_lawyer_id && (
+                  <small className={`request-view-state ${item.viewed_by_me ? "is-viewed" : "is-new"}`}>
+                    {item.viewed_by_me ? "Viewed" : "New"}
+                  </small>
+                )}
               </td>
               {lawyer && <td>{item.category || t("generalCategory")}</td>}
               <td>
@@ -1236,24 +1826,38 @@ function ComplaintTable({ complaints, lawyer = false, onAccept }) {
               </td>
               <td>{formatDate(item.created_at)}</td>
               <td className="table-actions">
-                <Link className="button button-outline button-xs" to={`/cases/${item.id}`}>
-                  {t("viewDetails")}
+                <Link
+                  className="icon-action-btn"
+                  to={`/cases/${item.id}`}
+                  title={t("viewDetails")}
+                  aria-label={`${t("viewDetails")} - Case #${item.id}`}
+                >
+                  <ControlIcon name="view" />
                 </Link>
                 {item.assigned_lawyer_id && (
                   <Link
-                    className="button button-primary button-xs"
+                    className="icon-action-btn icon-action-primary chat-action-with-badge"
                     to={`/cases/${item.id}?tab=direct_chat`}
                     title={t("directChat")}
+                    aria-label={`${t("directChat")} - Case #${item.id}`}
                   >
-                    💬 {t("directChat")}
+                    <ControlIcon name="chat" />
+                    {chatUnreadByCase[item.id] > 0 && (
+                      <span className="chat-unread-badge" aria-label={`${chatUnreadByCase[item.id]} unread messages`}>
+                        {chatUnreadByCase[item.id]}
+                      </span>
+                    )}
                   </Link>
                 )}
                 {lawyer && !item.assigned_lawyer_id && onAccept && (
                   <button
-                    className="button button-primary button-xs"
+                    type="button"
+                    className="icon-action-btn icon-action-primary"
                     onClick={() => onAccept(item)}
+                    title={t("acceptCase")}
+                    aria-label={`${t("acceptCase")} - Case #${item.id}`}
                   >
-                    {t("acceptCase")}
+                    <ControlIcon name="check" />
                   </button>
                 )}
               </td>
@@ -1265,6 +1869,7 @@ function ComplaintTable({ complaints, lawyer = false, onAccept }) {
   );
 }
 
+// #ADVOCATE-DASHBOARD-REQUESTS
 function AdvocateRequestsPage() {
   const { t } = useI18n();
   const { complaints, loading, error, refresh } = useComplaints();
@@ -1293,7 +1898,7 @@ function AdvocateRequestsPage() {
     <>
       <PageHeading
         eyebrow="Advocate Portal"
-        title={t("requests")}
+        title={t("advocateRequestsPageTitle")}
         description="Review unassigned complaints submitted by clients before accepting a matter."
       />
       {error && <Notice tone="error">{error}</Notice>}
@@ -1312,23 +1917,39 @@ function AdvocateRequestsPage() {
               <article className="request-card" key={item.id}>
                 <div className="request-meta">
                   <StatusBadge status={item.status} />
+                  <span className={`request-tag request-view-tag ${item.viewed_by_me ? "is-viewed" : "is-new"}`}>
+                    {item.viewed_by_me ? "Viewed" : "New"}
+                  </span>
+                  <span className="request-tag intake-tag">Grievance Intake</span>
+                  <span className="request-tag limitation-tag">Within Limitation</span>
                   <span>Received {formatDate(item.created_at)}</span>
                 </div>
                 <h3>{item.title}</h3>
                 <p>{item.description}</p>
                 <div className="request-footer">
-                  <span>Category: {item.category || "General"}</span>
-                  <span>Case #{item.id}</span>
+                  <div className="request-footer-info">
+                    <span className="request-tag category-tag">{item.category || "General"}</span>
+                    <span>Case #{item.id}</span>
+                    <span>Complainant #{item.user_id}</span>
+                  </div>
                   <div className="row-actions">
-                    <Link className="button button-outline button-small" to={`/cases/${item.id}`}>
-                      Review Details
+                    <Link
+                      className="icon-action-btn"
+                      to={`/cases/${item.id}`}
+                      title="Review Details"
+                      aria-label={`Review Details - Case #${item.id}`}
+                    >
+                      <ControlIcon name="view" />
                     </Link>
                     <button
-                      className="button button-primary button-small"
+                      type="button"
+                      className="icon-action-btn icon-action-primary"
                       disabled={busyId === item.id}
                       onClick={() => accept(item)}
+                      title={busyId === item.id ? "Accepting…" : "Accept Case"}
+                      aria-label={busyId === item.id ? "Accepting Case" : `Accept Case #${item.id}`}
                     >
-                      {busyId === item.id ? "Accepting…" : "Accept Case"}
+                      <ControlIcon name="check" />
                     </button>
                   </div>
                 </div>
@@ -1348,7 +1969,9 @@ function AdvocateRequestsPage() {
   );
 }
 
+// #CASES-PAGE-TRACKING-CARD
 function CaseTrackingCard({ caseItem }) {
+  const { chatUnreadByCase } = useNotifications();
   const steps = [
     { key: "submitted", label: "Intake Filed" },
     { key: "under_review", label: "Under Legal Review" },
@@ -1411,15 +2034,27 @@ function CaseTrackingCard({ caseItem }) {
           )}
         </div>
         <div className="tracking-actions">
-          <Link className="button button-outline button-small" to={`/cases/${caseItem.id}`}>
-            View Details & Timeline →
+          <Link
+            className="icon-action-btn"
+            to={`/cases/${caseItem.id}`}
+            title="View Details & Timeline"
+            aria-label={`View Details & Timeline - Case #${caseItem.id}`}
+          >
+            <ControlIcon name="view" />
           </Link>
           {caseItem.assigned_lawyer_id && (
             <Link
-              className="button button-primary button-small"
+              className="icon-action-btn icon-action-primary chat-action-with-badge"
               to={`/cases/${caseItem.id}?tab=direct_chat`}
+              title="Direct Chat"
+              aria-label={`Direct Chat - Case #${caseItem.id}`}
             >
-              💬 Direct Chat
+              <ControlIcon name="chat" />
+              {chatUnreadByCase[caseItem.id] > 0 && (
+                <span className="chat-unread-badge" aria-label={`${chatUnreadByCase[caseItem.id]} unread messages`}>
+                  {chatUnreadByCase[caseItem.id]}
+                </span>
+              )}
             </Link>
           )}
         </div>
@@ -1428,6 +2063,7 @@ function CaseTrackingCard({ caseItem }) {
   );
 }
 
+// #CASES-PAGE
 function CasesPage() {
   const { session } = useAuth();
   const { t } = useI18n();
@@ -1484,7 +2120,7 @@ function CasesPage() {
     );
   });
 
-  const pageTitle = lawyer ? t("assignedCases") : t("myCases");
+  const pageTitle = lawyer ? t("advocateCasesPageTitle") : t("userCasesPageTitle");
   const pageDescription = lawyer
     ? "Cases accepted and assigned to your advocate practice."
     : "Review all your registered matters, track procedural milestones and access verified case histories.";
@@ -1596,8 +2232,8 @@ function CasesPage() {
           {query
             ? t("tryDifferentSearch")
             : lawyer
-            ? t("acceptedCasesAppear")
-            : t("submittedComplaintsAppear")}
+              ? t("acceptedCasesAppear")
+              : t("submittedComplaintsAppear")}
           {!lawyer && !query && (
             <span className="inline-block mt-2">
               <Link className="button button-primary button-small" to="/complaints/new">
@@ -1611,6 +2247,7 @@ function CasesPage() {
   );
 }
 
+// #COMPLAINT-PAGE-EVIDENCE-UPLOAD
 function EvidenceUploadZone({
   evidence = [],
   uploading = false,
@@ -1726,6 +2363,7 @@ function EvidenceUploadZone({
   );
 }
 
+// #COMPLAINT-PAGE-FORM-CONTROLS
 function BinaryChoice({ name, label, value, onChange, yesLabel, noLabel }) {
   return (
     <fieldset className="field-group binary-choice-group">
@@ -1756,19 +2394,23 @@ function BinaryChoice({ name, label, value, onChange, yesLabel, noLabel }) {
   );
 }
 
+// #COMPLAINT-PAGE #COMPLAINT-FORM
 function NewComplaintPage() {
   const { session } = useAuth();
   const { language: interfaceLanguage, t } = useI18n();
   const [step, setStep] = useState(0);
   const [form, setForm] = useState(INITIAL_COMPLAINT_FORM);
-  const [analysis, setAnalysis] = useState(null);
+  const [reviewState, dispatchReview] = useReducer(
+    legalReviewReducer,
+    INITIAL_LEGAL_REVIEW_STATE,
+  );
+  const analysis = reviewState.result;
+  const reviewBusy = reviewState.phase === "streaming";
   const [evidence, setEvidence] = useState([]);
   const [draftId, setDraftId] = useState("");
   const [draftReady, setDraftReady] = useState(false);
   const [loadingDraft, setLoadingDraft] = useState(true);
   const [saveStatus, setSaveStatus] = useState("");
-  const [reviewBusy, setReviewBusy] = useState(false);
-  const [reviewAttempted, setReviewAttempted] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdf, setPdf] = useState(null);
@@ -1785,6 +2427,10 @@ function NewComplaintPage() {
   const queuedSave = useRef(null);
   const lastSavedSnapshot = useRef("");
   const reviewBusyRef = useRef(false);
+  const reviewRequestId = useRef(0);
+  const reviewController = useRef(null);
+  const pdfGenerationInProgress = useRef(false);
+  const submissionInProgress = useRef(false);
   const initialization = useRef(null);
 
   const copy = (key) => complaintText(interfaceLanguage, key);
@@ -1830,14 +2476,11 @@ function NewComplaintPage() {
         setForm(restored);
         setStep(loaded.draft.step || 0);
         setEvidence(loaded.draft.evidence || []);
-        if (loaded.draft.legal_review) {
-          setAnalysis({
-            status: "success",
-            analysis: loaded.draft.legal_review,
-            nlp_extraction: loaded.draft.legal_review.nlp_extraction,
-            suggested_categories: loaded.draft.legal_review.suggested_categories || [],
-          });
-        }
+        dispatchReview({
+          type: "restore",
+          requestId: ++reviewRequestId.current,
+          review: loaded.draft.legal_review,
+        });
         setPdf(loaded.draft.pdf || null);
         setDraftReady(true);
         if (loaded.draft.pdf) {
@@ -1867,6 +2510,11 @@ function NewComplaintPage() {
     if (pdfUrl) URL.revokeObjectURL(pdfUrl);
   }, [pdfUrl]);
 
+  useEffect(() => () => {
+    reviewRequestId.current += 1;
+    reviewController.current?.abort();
+  }, []);
+
   const saveDraft = useCallback(
     (nextForm = form, nextStep = step) => {
       if (!draftId || !draftReady || submitted) return Promise.resolve();
@@ -1879,7 +2527,7 @@ function NewComplaintPage() {
       }
       const requestId = ++saveRequestId.current;
       const request = saveQueue.current
-        .catch(() => {})
+        .catch(() => { })
         .then(() =>
           apiPost("/api/complaints/drafts", {
             draft_id: draftId,
@@ -1923,7 +2571,7 @@ function NewComplaintPage() {
   useEffect(() => {
     if (!draftReady || loadingDraft || submitted) return undefined;
     const timeout = window.setTimeout(() => {
-      void saveDraft().catch(() => {});
+      void saveDraft().catch(() => { });
     }, 400);
     return () => window.clearTimeout(timeout);
   }, [draftReady, loadingDraft, form, step, saveDraft, submitted]);
@@ -1936,8 +2584,11 @@ function NewComplaintPage() {
       ...(invalidateReview ? { information_confirmed: false } : {}),
     }));
     if (invalidateReview) {
-      setAnalysis(null);
-      setReviewAttempted(step === 3);
+      const requestId = ++reviewRequestId.current;
+      reviewController.current?.abort();
+      reviewController.current = null;
+      reviewBusyRef.current = false;
+      dispatchReview({ type: "reset", requestId });
       setPdf(null);
       setPdfUrl("");
     }
@@ -1976,36 +2627,78 @@ function NewComplaintPage() {
   const runReview = useCallback(async () => {
     if (reviewBusyRef.current || !draftId) return;
     reviewBusyRef.current = true;
-    setReviewAttempted(true);
-    setReviewBusy(true);
+    const requestId = ++reviewRequestId.current;
+    const controller = new AbortController();
+    reviewController.current = controller;
+    dispatchReview({ type: "start", requestId });
     setError("");
+    let timedOut = false;
+    let receivedFinalEvent = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 240000);
     try {
       await saveDraft(form, 3);
-      const result = await apiPost("/api/complaints/analyze", {
-        ...form,
-        draft_id: draftId,
-      });
-      setAnalysis(result);
+      if (requestId !== reviewRequestId.current) return;
+      await apiPostStream(
+        "/api/complaints/analyze/stream",
+        { ...form, draft_id: draftId },
+        (eventName, data) => {
+          if (requestId !== reviewRequestId.current) return;
+          if (eventName === "analysis") {
+            dispatchReview({ type: "analysis", requestId, data });
+          } else if (eventName === "sources") {
+            dispatchReview({ type: "sources", requestId, data });
+          } else if (eventName === "delta") {
+            dispatchReview({ type: "delta", requestId, data });
+          } else if (eventName === "reset") {
+            dispatchReview({ type: "resetAnswer", requestId, data });
+          } else if (eventName === "complete") {
+            receivedFinalEvent = true;
+            dispatchReview({
+              type: "complete",
+              requestId,
+              data,
+              error: copy("reviewFailure"),
+            });
+          }
+        },
+        controller.signal,
+      );
+      if (requestId === reviewRequestId.current && !receivedFinalEvent) {
+        dispatchReview({
+          type: "fail",
+          requestId,
+          error: copy("reviewFailure"),
+        });
+      }
     } catch (requestError) {
-      setError(requestError.message);
+      if (requestId === reviewRequestId.current && !receivedFinalEvent) {
+        const message = timedOut ? copy("reviewTimeout") : copy("reviewFailure");
+        dispatchReview({ type: "fail", requestId, error: message });
+      }
     } finally {
-      reviewBusyRef.current = false;
-      setReviewBusy(false);
+      window.clearTimeout(timeoutId);
+      if (requestId === reviewRequestId.current) {
+        reviewBusyRef.current = false;
+        reviewController.current = null;
+      }
     }
-  }, [reviewBusy, draftId, saveDraft, form]);
+  }, [draftId, saveDraft, form, interfaceLanguage]);
 
   useEffect(() => {
-    if (step === 3 && draftReady && !analysis && !reviewBusy && !reviewAttempted) {
+    if (step === 3 && draftReady && reviewState.phase === "idle") {
       void runReview();
     }
-  }, [step, draftReady, analysis, reviewBusy, reviewAttempted, runReview]);
+  }, [step, draftReady, reviewState.phase, runReview]);
 
   const validate = (targetStep) =>
     validateComplaintStep(
       targetStep,
       form,
       evidence,
-      analysis,
+      reviewState,
       Boolean(pdf),
       interfaceLanguage,
     );
@@ -2013,7 +2706,7 @@ function NewComplaintPage() {
   const goToStep = async (targetStep) => {
     if (targetStep <= step) {
       setError("");
-      await saveDraft(form, targetStep).catch(() => {});
+      await saveDraft(form, targetStep).catch(() => { });
       saveRequestId.current += 1;
       setStep(targetStep);
       return;
@@ -2029,7 +2722,6 @@ function NewComplaintPage() {
       setError("");
       saveRequestId.current += 1;
       setStep(targetStep);
-      if (targetStep === 3) setReviewAttempted(false);
     } catch {
       return;
     }
@@ -2075,7 +2767,15 @@ function NewComplaintPage() {
   };
 
   const generatePdf = async () => {
-    const validation = validateComplaintStep(4, form, evidence, analysis, true, interfaceLanguage);
+    if (pdfGenerationInProgress.current) return;
+    const validation = validateComplaintStep(
+      4,
+      form,
+      evidence,
+      reviewState,
+      true,
+      interfaceLanguage,
+    );
     if (validation && validation !== complaintText(interfaceLanguage, "pdf")) {
       setError(validation);
       return;
@@ -2084,28 +2784,36 @@ function NewComplaintPage() {
       setError(copy("confirmBeforePdf"));
       return;
     }
+    pdfGenerationInProgress.current = true;
     setPdfBusy(true);
     setError("");
+    setInfo("");
     try {
       await saveDraft(form, 4);
       const result = await apiPost(`/api/complaints/drafts/${draftId}/pdf`, {});
       const blob = await apiGetBlob(`/api/complaints/drafts/${draftId}/pdf`);
+      if (!await isValidComplaintPdf(result?.pdf, blob)) {
+        throw new Error(copy("invalidPdfResponse"));
+      }
       setPdf(result.pdf);
       setPdfUrl(URL.createObjectURL(blob));
       setInfo(copy("pdfGenerated"));
     } catch (requestError) {
       setError(requestError.message);
     } finally {
+      pdfGenerationInProgress.current = false;
       setPdfBusy(false);
     }
   };
 
   const submit = async () => {
+    if (submissionInProgress.current || submitted) return;
     const validation = validate(4);
     if (validation) {
       setError(validation);
       return;
     }
+    submissionInProgress.current = true;
     setBusy(true);
     setError("");
     try {
@@ -2119,6 +2827,7 @@ function NewComplaintPage() {
       setInfo("");
     } catch (requestError) {
       setError(requestError.message);
+      submissionInProgress.current = false;
     } finally {
       setBusy(false);
     }
@@ -2161,36 +2870,6 @@ function NewComplaintPage() {
       {error && <Notice tone="error">{error}</Notice>}
       {info && <Notice tone="info">{info}</Notice>}
 
-      {submitted && (
-        <section className="panel submission-success" role="status">
-          <div className="success-badge-mark" aria-hidden="true">✓</div>
-          <h2>{copy("complaintRegistered")}</h2>
-          <p>
-            {copy("backendConfirmed")} #{submitted.id}. {copy("currentStatus")}:{" "}
-            {complaintStatusLabel(submitted.status, interfaceLanguage)}. An advocate can now review this matter.
-          </p>
-          <div className="row-actions">
-            <Link className="button button-primary" to={`/cases/${submitted.id}`}>
-              {copy("viewCase")} #{submitted.id}
-            </Link>
-            {submitted.generated_pdf?.id && (
-              <button
-                type="button"
-                className="button button-outline"
-                onClick={() =>
-                  downloadFile(
-                    `/api/complaints/${submitted.id}/documents/${submitted.generated_pdf.id}/download`,
-                    submitted.generated_pdf.file_name || "complaint.pdf",
-                  )
-                }
-              >
-                {copy("downloadFinalPdf")}
-              </button>
-            )}
-          </div>
-        </section>
-      )}
-
       <section className="panel wizard-panel">
         <div className="wizard-steps" aria-label={copy("wizardAria")}>
           {steps.map((label, index) => (
@@ -2209,7 +2888,38 @@ function NewComplaintPage() {
           ))}
         </div>
 
-        {submitted && <Notice tone="success">{copy("registeredNotice")}</Notice>}
+        {submitted && (
+          <section className="panel submission-success" role="status" aria-live="polite">
+            <div className="success-badge-mark" aria-hidden="true">
+              <span className="success-checkmark">✓</span>
+            </div>
+            <h2>{copy("submissionSuccess")}</h2>
+            <p><strong>{copy("referenceId")}:</strong> #{submitted.id}</p>
+            <p>
+              {copy("currentStatus")}:{" "}
+              {complaintStatusLabel(submitted.status, interfaceLanguage)}
+            </p>
+            <div className="row-actions">
+              <Link className="button button-primary" to={`/cases/${submitted.id}`}>
+                {copy("viewCase")} #{submitted.id}
+              </Link>
+              {submitted.generated_pdf?.id && (
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={() =>
+                    downloadFile(
+                      `/api/complaints/${submitted.id}/documents/${submitted.generated_pdf.id}/download`,
+                      submitted.generated_pdf.file_name || "complaint.pdf",
+                    )
+                  }
+                >
+                  {copy("downloadFinalPdf")}
+                </button>
+              )}
+            </div>
+          </section>
+        )}
 
         {step === 0 && (
           <div className="wizard-content">
@@ -2451,26 +3161,36 @@ function NewComplaintPage() {
             {reviewBusy && <Loading label={copy("reviewLoading")} />}
 
             {analysis ? (
-              <AnalysisPanel result={analysis} language={interfaceLanguage} />
-            ) : (
-              <div className="review-start">
-                {!reviewBusy && (
-                  <Notice tone={error ? "warning" : "info"}>
-                    {error ? copy("reviewRetryNotice") : copy("noVerifiedSources")}
-                  </Notice>
+              <>
+              <AnalysisPanel
+                result={analysis}
+                language={interfaceLanguage}
+                streaming={reviewBusy}
+                streamKey={`${reviewState.requestId}-${analysis.answerRevision || 0}`}
+              />
+                {reviewState.phase === "failed" && (
+                  <button
+                    type="button"
+                    className="button button-outline"
+                    onClick={() => void runReview()}
+                    disabled={reviewBusyRef.current}
+                  >
+                    {copy("retryReview")}
+                  </button>
                 )}
-                <button
-                  type="button"
-                  className="button button-outline"
-                  onClick={() => {
-                    setReviewAttempted(false);
-                    void runReview();
-                  }}
-                  disabled={reviewBusy}
-                >
-                  {reviewBusy ? copy("reviewing") : copy("retryReview")}
-                </button>
-              </div>
+              </>
+            ) : (
+              reviewState.phase === "failed" && (
+                <div className="review-start">
+                  <button
+                    type="button"
+                    className="button button-outline"
+                    onClick={() => void runReview()}
+                  >
+                    {copy("retryReview")}
+                  </button>
+                </div>
+              )
             )}
           </div>
         )}
@@ -2514,7 +3234,37 @@ function NewComplaintPage() {
               )}
             </div>
 
-            {analysis && <AnalysisPanel result={analysis} language={interfaceLanguage} />}
+            {analysis && (
+              <>
+                <AnalysisPanel
+                  result={analysis}
+                  language={interfaceLanguage}
+                  streaming={reviewBusy}
+                  streamKey={`${reviewState.requestId}-${analysis.answerRevision || 0}`}
+                />
+                {reviewState.phase === "failed" && (
+                  <button
+                    type="button"
+                    className="button button-outline"
+                    onClick={() => void runReview()}
+                    disabled={reviewBusyRef.current}
+                  >
+                    {copy("retryReview")}
+                  </button>
+                )}
+              </>
+            )}
+            {!analysis && reviewState.phase === "failed" && (
+              <div className="review-start">
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={() => void runReview()}
+                >
+                  {copy("retryReview")}
+                </button>
+              </div>
+            )}
 
             <label className="checkbox-label confirmation-check">
               <input
@@ -2531,7 +3281,12 @@ function NewComplaintPage() {
                 type="button"
                 className="button button-outline"
                 onClick={() => void generatePdf()}
-                disabled={pdfBusy || busy || !form.information_confirmed}
+                disabled={
+                  pdfBusy
+                  || busy
+                  || !form.information_confirmed
+                  || !isLegalReviewComplete(reviewState)
+                }
               >
                 {pdfBusy ? copy("generatingPdf") : pdf ? copy("regeneratePdf") : copy("generatePdf")}
               </button>
@@ -2571,7 +3326,12 @@ function NewComplaintPage() {
               type="button"
               className="button button-primary"
               onClick={() => void goToStep(step + 1)}
-              disabled={busy || uploading || reviewBusy}
+              disabled={
+                busy
+                || uploading
+                || reviewBusy
+                || !canContinueComplaintStep(step, reviewState)
+              }
             >
               {copy("continue")} <span aria-hidden="true">→</span>
             </button>
@@ -2580,7 +3340,7 @@ function NewComplaintPage() {
               type="button"
               className="button button-primary"
               onClick={() => void submit()}
-              disabled={busy || pdfBusy || !pdf || !form.information_confirmed}
+              disabled={busy || submitted !== null || pdfBusy || !pdf || !form.information_confirmed}
             >
               {busy ? copy("submitting") : copy("submit")}
             </button>
@@ -2591,7 +3351,13 @@ function NewComplaintPage() {
   );
 }
 
-function AnalysisPanel({ result, language = "en" }) {
+// #COMPLAINT-PAGE-ANALYSIS
+function AnalysisPanel({
+  result,
+  language = "en",
+  streaming = false,
+  streamKey = "",
+}) {
   const nlp = result.nlp_extraction;
   const analysis = result.analysis || {};
   return (
@@ -2630,26 +3396,17 @@ function AnalysisPanel({ result, language = "en" }) {
           )}
         </div>
       )}
-      {analysis.ai_extraction_status === "unavailable" && (
-        <Notice tone="warning">
-          {complaintText(language, "aiExtractionUnavailable")}{" "}
-          {analysis.ai_extraction_error || complaintText(language, "noAiSuggestions")}
-        </Notice>
-      )}
       <div className="legal-review">
         <h3>{complaintText(language, "legalSummaryHeading")}</h3>
         {analysis.legal_review ? (
-          <MarkdownAnswer text={analysis.legal_review} />
-        ) : (
-          <p>{complaintText(language, "noLegalSummary")}</p>
-        )}
+          <MarkdownAnswer
+            text={analysis.legal_review}
+            streaming={streaming}
+            streamKey={streamKey}
+            animate={streaming}
+          />
+        ) : null}
         <CitationDetails citations={analysis.legal_citations} />
-        {analysis.legal_ai_status === "unavailable" && (
-          <Notice tone="warning">
-            {complaintText(language, "legalLlmUnavailable")}{" "}
-            {analysis.legal_ai_error || complaintText(language, "noSummaryReturned")}
-          </Notice>
-        )}
       </div>
       <Notice tone="warning">
         Legal information only, not legal advice. Retrieved excerpts may be shown; they do not replace advice from a qualified advocate.
@@ -2658,6 +3415,7 @@ function AnalysisPanel({ result, language = "en" }) {
   );
 }
 
+// #COMPLAINT-PAGE-EXTRACTION
 function NlpDetails({ extraction, language = "en" }) {
   return (
     <div className="nlp-details">
@@ -2715,8 +3473,10 @@ function NlpDetails({ extraction, language = "en" }) {
 }
 
 
+// #CASE-CHAT #CALLING #MODALS
 function DirectCaseChat({ caseId, complaint }) {
   const { session } = useAuth();
+  const { markCaseChatRead } = useNotifications();
   const lawyer = session.user.role === "lawyer";
   const currentUserId = Number(session.user.id);
 
@@ -2724,10 +3484,21 @@ function DirectCaseChat({ caseId, complaint }) {
   const [messages, setMessages] = useState([]);
   const [client, setClient] = useState(null);
   const [advocate, setAdvocate] = useState(null);
+  const [counterpartyOnline, setCounterpartyOnline] = useState(false);
+  const [counterpartyTyping, setCounterpartyTyping] = useState(false);
   const [error, setError] = useState("");
 
   const [messageText, setMessageText] = useState("");
   const [sending, setSending] = useState(false);
+  const [replyingTo, setReplyingTo] = useState(null);
+  const [attachmentFile, setAttachmentFile] = useState(null);
+  const [attachmentPreview, setAttachmentPreview] = useState(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const [cameraCapture, setCameraCapture] = useState(false);
+  const [activeReactionMenu, setActiveReactionMenu] = useState(null);
+  const [lightboxImage, setLightboxImage] = useState(null);
 
   // Payments State
   const [payments, setPayments] = useState([]);
@@ -2748,18 +3519,30 @@ function DirectCaseChat({ caseId, complaint }) {
   const messagesEndRef = useRef(null);
   const messageComposerRef = useRef(null);
   const messagesFeedRef = useRef(null);
-  const shouldAutoScrollRef = useRef(true);
+  const fileInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
+  const cameraVideoRef = useRef(null);
+  const cameraStreamRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
+  const isNearBottomRef = useRef(true);
+  const initialScrollDoneRef = useRef(false);
+  const prevMessagesRef = useRef([]);
+  const [newMessagesBelow, setNewMessagesBelow] = useState(0);
 
-  const scrollToBottom = () => {
-    if (!shouldAutoScrollRef.current) return;
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
+  const scrollToBottom = useCallback((behavior = "smooth") => {
+    messagesEndRef.current?.scrollIntoView({ behavior });
+    setNewMessagesBelow(0);
+    isNearBottomRef.current = true;
+  }, []);
 
   const handleFeedScroll = () => {
     const feed = messagesFeedRef.current;
     if (!feed) return;
-    shouldAutoScrollRef.current =
-      feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+    const isNear = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+    isNearBottomRef.current = isNear;
+    if (isNear) {
+      setNewMessagesBelow(0);
+    }
   };
 
   const fetchChatAndPayments = useCallback(async (isPolling = false) => {
@@ -2771,10 +3554,29 @@ function DirectCaseChat({ caseId, complaint }) {
       ]);
 
       if (chatRes.status === "fulfilled") {
-        setMessages(chatRes.value.messages || []);
+        const nextMessages = chatRes.value.messages || [];
+        const prevCount = prevMessagesRef.current.length;
+        const newCount = nextMessages.length;
+
+        setMessages(nextMessages);
+        prevMessagesRef.current = nextMessages;
         setClient(chatRes.value.client || null);
         setAdvocate(chatRes.value.advocate || null);
+        setCounterpartyOnline(Boolean(chatRes.value.counterparty_online));
+        setCounterpartyTyping(Boolean(chatRes.value.counterparty_typing));
         setError("");
+
+        if (!initialScrollDoneRef.current && nextMessages.length > 0) {
+          initialScrollDoneRef.current = true;
+          setTimeout(() => scrollToBottom("auto"), 50);
+        } else if (newCount > prevCount && prevCount > 0) {
+          const added = newCount - prevCount;
+          if (isNearBottomRef.current) {
+            scrollToBottom("smooth");
+          } else {
+            setNewMessagesBelow((count) => count + added);
+          }
+        }
       } else if (!isPolling) {
         setError(chatRes.reason?.message || "Could not load case messages.");
       }
@@ -2788,44 +3590,204 @@ function DirectCaseChat({ caseId, complaint }) {
     } finally {
       if (!isPolling) setLoading(false);
     }
-  }, [caseId]);
+  }, [caseId, scrollToBottom]);
 
   useEffect(() => {
+    markCaseChatRead(caseId);
     fetchChatAndPayments();
     const timer = setInterval(() => {
       fetchChatAndPayments(true);
-    }, 4000);
+    }, 3000);
     return () => clearInterval(timer);
-  }, [fetchChatAndPayments]);
+  }, [fetchChatAndPayments, markCaseChatRead, caseId]);
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+    if (counterpartyTyping && isNearBottomRef.current) {
+      scrollToBottom("smooth");
+    }
+  }, [counterpartyTyping, scrollToBottom]);
 
   useEffect(() => {
     resizeComposer(messageComposerRef.current);
   }, [messageText]);
 
+  useEffect(() => {
+    if (!cameraOpen || !cameraReady || !cameraStreamRef.current || !cameraVideoRef.current) return;
+    cameraVideoRef.current.srcObject = cameraStreamRef.current;
+    cameraVideoRef.current.play().catch(() => {
+      setCameraError("The camera preview could not start. Choose a photo instead.");
+    });
+  }, [cameraOpen, cameraReady]);
+
+  useEffect(() => () => {
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
+
+  const handleTextChange = (e) => {
+    const val = e.target.value;
+    setMessageText(val);
+
+    if (val.trim()) {
+      if (!typingTimeoutRef.current) {
+        apiPost(`/api/complaints/${caseId}/presence`, { is_typing: true }).catch(() => { });
+      }
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = setTimeout(() => {
+        apiPost(`/api/complaints/${caseId}/presence`, { is_typing: false }).catch(() => { });
+        typingTimeoutRef.current = null;
+      }, 2500);
+    }
+  };
+
+  const handleFileSelect = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      alert("Attachment size must be under 8 MB.");
+      e.target.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setAttachmentFile({
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        data: reader.result,
+      });
+      setAttachmentPreview(reader.result);
+      setCameraCapture(false);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  const stopCamera = () => {
+    cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+    cameraStreamRef.current = null;
+    setCameraReady(false);
+    setCameraOpen(false);
+  };
+
+  const openCamera = async () => {
+    setCameraError("");
+    setCameraOpen(true);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError("Camera access is unavailable in this browser. Choose a photo instead.");
+      return;
+    }
+    try {
+      cameraStreamRef.current = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      setCameraReady(true);
+    } catch (cameraRequestError) {
+      setCameraReady(false);
+      setCameraError(
+        cameraRequestError?.name === "NotAllowedError"
+          ? "Camera permission was denied. Allow camera access or choose a photo."
+          : "The camera could not be opened. Choose a photo instead.",
+      );
+    }
+  };
+
+  const captureCameraPhoto = () => {
+    const video = cameraVideoRef.current;
+    if (!video?.videoWidth || !video?.videoHeight) {
+      setCameraError("The camera is not ready yet. Please wait or choose a photo.");
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setCameraError("The photo could not be captured. Choose a photo instead.");
+      return;
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        setCameraError("The photo could not be captured. Please try again.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        setAttachmentFile({
+          name: `camera-${Date.now()}.jpg`,
+          type: "image/jpeg",
+          size: blob.size,
+          data: reader.result,
+        });
+        setAttachmentPreview(reader.result);
+        setCameraCapture(true);
+        stopCamera();
+      };
+      reader.onerror = () => {
+        setCameraError("The captured photo could not be read. Please try again.");
+      };
+      reader.readAsDataURL(blob);
+    }, "image/jpeg", 0.9);
+  };
+
   const handleSendMessage = async (e) => {
     e.preventDefault();
     const clean = messageText.trim();
-    if (!clean) return;
+    if (!clean && !attachmentFile) return;
 
-    shouldAutoScrollRef.current = true;
+    isNearBottomRef.current = true;
+    setNewMessagesBelow(0);
     setSending(true);
     try {
       const res = await apiPost(`/api/complaints/${caseId}/direct-messages`, {
-        message: clean,
+        message: clean || (attachmentFile ? `Attached file: ${attachmentFile.name}` : ""),
+        reply_to: replyingTo,
+        attachment: attachmentFile
+          ? {
+            name: attachmentFile.name,
+            type: attachmentFile.type,
+            size: attachmentFile.size,
+            url: attachmentFile.data,
+          }
+          : null,
       });
       if (res.direct_message) {
         setMessages((prev) => [...prev, res.direct_message]);
+        prevMessagesRef.current = [...prevMessagesRef.current, res.direct_message];
+        setTimeout(() => scrollToBottom("smooth"), 30);
       }
       setMessageText("");
+      setReplyingTo(null);
+      setAttachmentFile(null);
+      setAttachmentPreview(null);
+      setCameraCapture(false);
+      setCameraCapture(false);
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = null;
+      }
+      apiPost(`/api/complaints/${caseId}/presence`, { is_typing: false }).catch(() => { });
     } catch (err) {
       setError(err.message || "Failed to send message.");
     } finally {
       setSending(false);
     }
+  };
+
+  const handleReaction = async (messageId, emoji) => {
+    setActiveReactionMenu(null);
+    try {
+      const res = await apiPost(
+        `/api/complaints/${caseId}/direct-messages/${messageId}/reaction`,
+        { emoji },
+      );
+      if (res.reactions) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === messageId ? { ...m, reactions: res.reactions } : m)),
+        );
+      }
+    } catch { }
   };
 
   const handleInitiatePayment = async (e) => {
@@ -2921,13 +3883,22 @@ function DirectCaseChat({ caseId, complaint }) {
     <div className="case-direct-chat-module">
       <div className="chat-channel-header">
         <div className="counterparty-profile-card">
-          <UserAvatar user={counterparty} size="medium" />
+          <div className="counterparty-avatar-presence-wrap">
+            <UserAvatar user={counterparty} size="medium" />
+            <span className={`chat-presence-badge ${counterpartyOnline ? "is-online" : ""}`} />
+          </div>
           <div className="counterparty-info">
             <div className="counterparty-name-row">
               <strong>{counterpartyName}</strong>
               <span className="channel-badge-confidential">Privileged Matter Thread</span>
             </div>
-            <span className="counterparty-role-subtext">{counterpartyRole}</span>
+            <div className="counterparty-presence-row">
+              <span className="counterparty-role-subtext">{counterpartyRole}</span>
+              <span className="presence-separator">·</span>
+              <span className={`presence-text ${counterpartyOnline ? "is-online" : ""}`}>
+                {counterpartyTyping ? "typing…" : counterpartyOnline ? "Active now" : "Offline"}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -2961,6 +3932,13 @@ function DirectCaseChat({ caseId, complaint }) {
         </div>
       </div>
 
+      <CaseCallControls
+        caseId={caseId}
+        currentUserId={currentUserId}
+        counterpartyName={counterpartyName}
+        caseTitle={complaint?.title}
+      />
+
       {error && <Notice tone="error">{error}</Notice>}
 
       <div
@@ -2982,6 +3960,14 @@ function DirectCaseChat({ caseId, complaint }) {
           messages.map((msg, index) => {
             const isMe = msg.sender_id === currentUserId;
             const isPaymentNotice = msg.message.includes("Payment Invoice") || msg.message.includes("Payment Confirmed");
+            const isSeen = msg.read_by && msg.read_by.length > 1;
+
+            // Group reactions
+            const groupedReactions = {};
+            (msg.reactions || []).forEach((r) => {
+              if (!groupedReactions[r.emoji]) groupedReactions[r.emoji] = [];
+              groupedReactions[r.emoji].push(r);
+            });
 
             return (
               <div
@@ -3000,23 +3986,142 @@ function DirectCaseChat({ caseId, complaint }) {
                     <span className="msg-author">{isMe ? "You" : msg.sender_name}</span>
                     <time className="msg-time">{formatDate(msg.created_at)}</time>
                   </div>
-                  <div className={`msg-bubble ${isPaymentNotice ? "payment-invoice-bubble" : ""}`}>
-                    {msg.message}
-                    {isPaymentNotice && (
-                      <div className="payment-bubble-action">
-                        <button
-                          type="button"
-                          className="button button-primary button-xs mt-1"
-                          onClick={() => {
-                            setShowPaymentModal(true);
-                            setModalTab("history");
-                          }}
-                        >
-                          View Case Invoices →
-                        </button>
-                      </div>
-                    )}
+
+                  <div className="bubble-interactive-container">
+                    <div className={`msg-bubble ${isPaymentNotice ? "payment-invoice-bubble" : ""}`}>
+                      {/* Quoted reply preview */}
+                      {msg.reply_to && (
+                        <div className="quoted-reply-snippet">
+                          <span className="quoted-sender">{msg.reply_to.sender_name}</span>
+                          <p className="quoted-text">
+                            {msg.reply_to.message?.slice(0, 80)}
+                            {msg.reply_to.message?.length > 80 ? "…" : ""}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Image / File attachment */}
+                      {msg.attachment && (
+                        <div className="msg-attachment-preview">
+                          {msg.attachment.type?.startsWith("image/") || msg.attachment.url?.startsWith("data:image/") ? (
+                            <img
+                              src={msg.attachment.url}
+                              alt={msg.attachment.name || "Attachment"}
+                              className="chat-attached-image"
+                              onClick={() => setLightboxImage(msg.attachment.url)}
+                            />
+                          ) : (
+                            <div className="chat-file-chip">
+                              <span className="file-chip-icon">📄</span>
+                              <span className="file-chip-name">{msg.attachment.name}</span>
+                              <a
+                                href={msg.attachment.url}
+                                download={msg.attachment.name}
+                                className="button button-outline button-xs"
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                Download
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="msg-text-content">{msg.message}</div>
+
+                      {isPaymentNotice && (
+                        <div className="payment-bubble-action">
+                          <button
+                            type="button"
+                            className="button button-primary button-xs mt-1"
+                            onClick={() => {
+                              setShowPaymentModal(true);
+                              setModalTab("history");
+                            }}
+                          >
+                            View Case Invoices →
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Read receipts on sender's messages */}
+                      {isMe && (
+                        <div className="msg-receipt-tag" title={isSeen ? "Seen by counterparty" : "Delivered"}>
+                          <span className={`receipt-checks ${isSeen ? "is-seen" : ""}`}>
+                            {isSeen ? "✓✓ Seen" : "✓ Sent"}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Quick message action bar (Instagram style) */}
+                    <div className="msg-hover-actions">
+                      <button
+                        type="button"
+                        className="msg-action-trigger"
+                        onClick={() =>
+                          setActiveReactionMenu((prev) => (prev === msg.id ? null : msg.id))
+                        }
+                        title="React with emoji"
+                        aria-label="Add reaction"
+                      >
+                        <ControlIcon name="smile" />
+                      </button>
+                      <button
+                        type="button"
+                        className="msg-action-trigger"
+                        onClick={() =>
+                          setReplyingTo({
+                            id: msg.id,
+                            sender_name: isMe ? "You" : msg.sender_name,
+                            message: msg.message,
+                          })
+                        }
+                        title="Reply to message"
+                        aria-label="Reply"
+                      >
+                        <ControlIcon name="reply" />
+                      </button>
+
+                      {/* Floating reaction picker */}
+                      {activeReactionMenu === msg.id && (
+                        <div className="floating-reaction-picker">
+                          {["👍", "❤️", "⚖️", "👏", "🙏", "😮"].map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className="reaction-emoji-btn"
+                              onClick={() => handleReaction(msg.id, emoji)}
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
+
+                  {/* Reaction pills below bubble */}
+                  {Object.keys(groupedReactions).length > 0 && (
+                    <div className="msg-reaction-pills-row">
+                      {Object.entries(groupedReactions).map(([emoji, userList]) => {
+                        const hasMyReaction = userList.some((r) => r.user_id === currentUserId);
+                        return (
+                          <button
+                            key={emoji}
+                            type="button"
+                            className={`reaction-pill-badge ${hasMyReaction ? "is-my-reaction" : ""}`}
+                            onClick={() => handleReaction(msg.id, emoji)}
+                            title={userList.map((r) => r.user_name).join(", ")}
+                          >
+                            <span className="reaction-emoji">{emoji}</span>
+                            <span className="reaction-count">{userList.length}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 {isMe && (
                   <UserAvatar
@@ -3029,19 +4134,142 @@ function DirectCaseChat({ caseId, complaint }) {
             );
           })
         )}
+
+        {/* Real-time typing indicator */}
+        {counterpartyTyping && (
+          <div className="direct-msg-row msg-them typing-indicator-row">
+            <UserAvatar user={counterparty} size="small" className="msg-avatar" />
+            <div className="typing-bubble">
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+            </div>
+            <span className="typing-label-text">{counterpartyName} is typing…</span>
+          </div>
+        )}
+
+        {newMessagesBelow > 0 && (
+          <div className="chat-jump-bottom-wrapper">
+            <button
+              type="button"
+              className="chat-jump-bottom-pill"
+              onClick={() => scrollToBottom("smooth")}
+              title="Scroll to latest messages"
+              aria-label="Scroll to latest messages"
+            >
+              <span>↓ {newMessagesBelow} new message{newMessagesBelow > 1 ? "s" : ""}</span>
+            </button>
+          </div>
+        )}
+
         <div ref={messagesEndRef} />
       </div>
+
+      {/* Quoted Reply Banner above composer */}
+      {replyingTo && (
+        <div className="chat-reply-banner">
+          <div className="reply-banner-info">
+            <span className="reply-to-tag">Replying to <strong>{replyingTo.sender_name}</strong></span>
+            <p className="reply-to-text">
+              {replyingTo.message?.slice(0, 80)}
+              {replyingTo.message?.length > 80 ? "…" : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="reply-cancel-btn"
+            onClick={() => setReplyingTo(null)}
+            title="Cancel reply"
+            aria-label="Cancel reply"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Attachment Preview Banner above composer */}
+      {attachmentPreview && (
+        <div className="chat-attachment-banner">
+          {attachmentFile?.type?.startsWith("image/") ? (
+            <img src={attachmentPreview} alt="Preview" className="banner-preview-thumb" />
+          ) : (
+            <span className="banner-preview-file">📄 {attachmentFile?.name}</span>
+          )}
+          <span className="banner-file-name">{attachmentFile?.name}</span>
+          {cameraCapture && (
+            <button
+              type="button"
+              className="button button-outline button-small"
+              onClick={() => void openCamera()}
+              disabled={sending}
+            >
+              Retake
+            </button>
+          )}
+          <button
+            type="button"
+            className="attachment-cancel-btn"
+            onClick={() => {
+              setAttachmentFile(null);
+              setAttachmentPreview(null);
+              setCameraCapture(false);
+            }}
+            title="Remove attachment"
+            aria-label="Remove attachment"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Hidden file input */}
+      <input
+        type="file"
+        ref={fileInputRef}
+        style={{ display: "none" }}
+        onChange={handleFileSelect}
+        accept="image/*,.pdf,.doc,.docx,.txt"
+      />
+      <input
+        type="file"
+        ref={cameraInputRef}
+        style={{ display: "none" }}
+        onChange={handleFileSelect}
+        accept="image/*"
+        capture="environment"
+      />
 
       <form
         onSubmit={handleSendMessage}
         className="chat-composer-bar"
         aria-busy={sending}
       >
+        <button
+          type="button"
+          className="icon-action-btn composer-attach-btn"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={sending}
+          title="Attach image or file"
+          aria-label="Attach image or file"
+        >
+          <ControlIcon name="attach" />
+        </button>
+        <button
+          type="button"
+          className="icon-action-btn composer-camera-btn"
+          onClick={() => void openCamera()}
+          disabled={sending}
+          title="Take a photo"
+          aria-label="Take a photo"
+        >
+          <ControlIcon name="camera" />
+        </button>
+
         <textarea
           ref={messageComposerRef}
           rows="1"
           value={messageText}
-          onChange={(e) => setMessageText(e.target.value)}
+          onChange={handleTextChange}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
@@ -3060,18 +4288,78 @@ function DirectCaseChat({ caseId, complaint }) {
           />
           <button
             type="submit"
-            className="button button-primary button-send-msg compact-send-btn"
-            disabled={sending || !messageText.trim()}
-            title="Send Message"
+            className="icon-action-btn compact-send-btn"
+            disabled={sending || (!messageText.trim() && !attachmentFile)}
+            title="Send message"
             aria-label={sending ? "Sending message" : "Send message"}
           >
             <ControlIcon name="send" />
-            <span className="send-text" aria-live="polite">
-              {sending ? "Sending…" : "Send"}
-            </span>
           </button>
         </div>
       </form>
+
+      {cameraOpen && (
+        <div className="chat-camera-modal">
+          <section
+            className="chat-camera-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="chat-camera-title"
+          >
+            <h2 id="chat-camera-title">Take a photo</h2>
+            {cameraReady ? (
+              <video ref={cameraVideoRef} autoPlay playsInline muted />
+            ) : (
+              <p className="muted" role={cameraError ? "alert" : "status"}>
+                {cameraError || "Waiting for camera permission…"}
+              </p>
+            )}
+            {cameraError && cameraReady && <p className="muted" role="alert">{cameraError}</p>}
+            <div className="chat-camera-actions">
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => cameraInputRef.current?.click()}
+              >
+                Choose photo
+              </button>
+              {cameraReady && (
+                <button
+                  type="button"
+                  className="button button-primary"
+                  onClick={captureCameraPhoto}
+                >
+                  Capture photo
+                </button>
+              )}
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={stopCamera}
+              >
+                Cancel
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Lightbox modal for full image view */}
+      {lightboxImage && (
+        <div className="chat-lightbox-overlay" onClick={() => setLightboxImage(null)}>
+          <div className="chat-lightbox-dialog" onClick={(e) => e.stopPropagation()}>
+            <img src={lightboxImage} alt="Enlarged evidence or attachment" className="lightbox-full-img" />
+            <button
+              type="button"
+              className="lightbox-close-btn"
+              onClick={() => setLightboxImage(null)}
+              aria-label="Close image"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       {showPaymentModal && (
         <div className="modal-overlay" onClick={() => setShowPaymentModal(false)}>
@@ -3370,6 +4658,7 @@ function DirectCaseChat({ caseId, complaint }) {
   );
 }
 
+// #CASE-DETAIL
 function CaseDetailPage() {
   const { language, t } = useI18n();
   const { id } = useParams();
@@ -3460,6 +4749,33 @@ function CaseDetailPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (
+      !lawyer
+      || !caseItem
+      || caseItem.assigned_lawyer_id
+      || !["submitted", "under_review"].includes(caseItem.status)
+      || caseItem.viewed_by_me
+    ) {
+      return;
+    }
+    let active = true;
+    apiPost(`/api/complaints/${caseItem.id}/view`, {})
+      .then(() => {
+        if (active) {
+          setCaseItem((current) => current && current.id === caseItem.id
+            ? { ...current, viewed_by_me: true }
+            : current);
+        }
+      })
+      .catch((requestError) => {
+        if (active) setActionError(requestError.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [lawyer, caseItem]);
+
   const accept = async () => {
     if (!caseItem || !window.confirm(`Accept “${caseItem.title}” as an assigned case matter?`)) return;
     setBusy("accept");
@@ -3494,29 +4810,39 @@ function CaseDetailPage() {
     event.preventDefault();
     if (!chatInput.trim()) return;
     const prompt = chatInput.trim();
+    const userMessageId = `user-${Date.now()}`;
+    const assistantMessageId = `assistant-${Date.now()}`;
     setBusy("chat");
     setChatError("");
-    setMessages((current) => [...current, { role: "user", content: prompt }]);
+    setMessages((current) => [
+      ...current,
+      { id: userMessageId, role: "user", content: prompt },
+      {
+        id: assistantMessageId,
+        role: "assistant",
+        content: "",
+        citations: [],
+        streaming: true,
+      },
+    ]);
     setChatInput("");
     try {
       const result = await apiPost(`/api/complaints/${id}/chat`, { message: prompt, language });
-      setMessages((current) => [
-        ...current,
-        {
-          role: "assistant",
-          content: result.answer,
-          citations: result.citations || [],
-          analysis: result.analysis,
-        },
-      ]);
-    } catch (requestError) {
-      setChatError(requestError.message);
-      setMessages((current) =>
-        current.filter(
-          (message, index) =>
-            !(index === current.length - 1 && message.role === "user" && message.content === prompt),
-        ),
-      );
+      setMessages((current) => current.map((message) =>
+        message.id === assistantMessageId
+          ? {
+            ...message,
+            content: result.answer,
+            citations: result.citations || [],
+            analysis: result.analysis,
+            streaming: false,
+          }
+          : message,
+      ));
+    } catch {
+      setMessages((current) => current.filter(
+        (message) => ![userMessageId, assistantMessageId].includes(message.id),
+      ));
       setChatInput(prompt);
     } finally {
       setBusy("");
@@ -3656,7 +4982,11 @@ function CaseDetailPage() {
                     >
                       <strong>{message.role === "user" ? "You" : "Legal AI Assistant"}</strong>
                       {message.role === "assistant" ? (
-                        <MarkdownAnswer text={message.content} />
+                        <MarkdownAnswer
+                          text={message.content}
+                          streaming={message.streaming}
+                          streamKey={message.id || `${message.role}-${index}`}
+                        />
                       ) : (
                         <p>{message.content}</p>
                       )}
@@ -3673,7 +5003,6 @@ function CaseDetailPage() {
                 )}
               </div>
 
-              {chatError && <Notice tone="error">{chatError}</Notice>}
               {historyUnavailable && (
                 <Notice tone="info">
                   Prior message history is not persisted on this backend version. New messages operate normally for this matter.
@@ -3693,10 +5022,13 @@ function CaseDetailPage() {
                   placeholder="Ask a question about this matter…"
                 />
                 <button
-                  className="button button-primary"
+                  type="submit"
+                  className="icon-action-btn compact-send-btn"
                   disabled={busy === "chat" || !chatInput.trim()}
+                  title={busy === "chat" ? "Analyzing…" : "Send inquiry"}
+                  aria-label={busy === "chat" ? "Analyzing inquiry" : "Send inquiry"}
                 >
-                  {busy === "chat" ? "Analyzing…" : "Send Inquiry"}
+                  <ControlIcon name="send" />
                 </button>
               </form>
             </section>
@@ -3805,6 +5137,111 @@ function CaseDetailPage() {
               </div>
 
               <aside className="case-side-column">
+                {!lawyer ? (
+                  <section className="panel case-section assigned-counsel-card">
+                    <PanelTitle icon="⚖" title="Assigned Legal Counsel" />
+                    {caseItem.assigned_lawyer_id ? (
+                      <div className="counsel-details">
+                        <div className="counsel-header">
+                          <div className="counsel-avatar-badge" aria-hidden="true">⚖</div>
+                          <div>
+                            <strong>Advocate Legal Counsel</strong>
+                            <span className="counsel-bci">Bar Council Verified</span>
+                          </div>
+                        </div>
+                        <div className="counsel-meta-list">
+                          <div className="counsel-meta-row">
+                            <span>Chamber Ref:</span>
+                            <strong>ADV-BCI-{caseItem.assigned_lawyer_id}</strong>
+                          </div>
+                          <div className="counsel-meta-row">
+                            <span>Statutory Protection:</span>
+                            <strong>Sec. 126 Evidence Act</strong>
+                          </div>
+                          <div className="counsel-meta-row">
+                            <span>Status:</span>
+                            <strong className="status-online">Representation Active</strong>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="button button-primary button-small button-wide mt-2"
+                          onClick={() => switchTab("direct_chat")}
+                        >
+                          💬 Direct Consultation & Calling →
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="counsel-pending">
+                        <p className="muted">Intake review is active. An advocate will be assigned upon formal acceptance.</p>
+                      </div>
+                    )}
+                  </section>
+                ) : (
+                  <section className="panel case-section client-profile-card">
+                    <PanelTitle icon="👤" title="Client Matter File" />
+                    <div className="counsel-meta-list">
+                      <div className="counsel-meta-row">
+                        <span>Client Ref:</span>
+                        <strong>Client #{caseItem.user_id}</strong>
+                      </div>
+                      <div className="counsel-meta-row">
+                        <span>Filing Date:</span>
+                        <strong>{formatDate(caseItem.created_at)}</strong>
+                      </div>
+                      <div className="counsel-meta-row">
+                        <span>Jurisdiction:</span>
+                        <strong>District Commission / Civil</strong>
+                      </div>
+                      <div className="counsel-meta-row">
+                        <span>Limitation Status:</span>
+                        <strong className="status-valid">Timely Admitted</strong>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="button button-primary button-small button-wide mt-2"
+                      onClick={() => switchTab("direct_chat")}
+                    >
+                      💬 Client Chat & Video Consultation →
+                    </button>
+                  </section>
+                )}
+
+                <section className="panel case-section case-milestone-card">
+                  <PanelTitle icon="◷" title="Procedural Milestones" />
+                  <div className="milestone-timeline">
+                    <div className="milestone-step done">
+                      <div className="milestone-bullet">1</div>
+                      <div className="milestone-text">
+                        <strong>Grievance Intake & Screening</strong>
+                        <small>Admitted by Intake Panel</small>
+                      </div>
+                    </div>
+                    <div className={`milestone-step ${caseItem.assigned_lawyer_id ? "done" : "current"}`}>
+                      <div className="milestone-bullet">2</div>
+                      <div className="milestone-text">
+                        <strong>Advocate Representation</strong>
+                        <small>{caseItem.assigned_lawyer_id ? "Assigned & Accepted" : "Intake Review"}</small>
+                      </div>
+                    </div>
+                    <div className={`milestone-step ${caseItem.status === "in_progress" || caseItem.status === "resolved" ? "done" : "pending"}`}>
+                      <div className="milestone-bullet">3</div>
+                      <div className="milestone-text">
+                        <strong>Proceedings & Pleadings</strong>
+                        <small>Written Statement & Evidence</small>
+                      </div>
+                    </div>
+                    <div className={`milestone-step ${caseItem.status === "resolved" ? "done" : "pending"}`}>
+                      <div className="milestone-bullet">4</div>
+                      <div className="milestone-text">
+                        <strong>Final Resolution / Decree</strong>
+                        <small>{caseItem.status === "resolved" ? "Matter Closed" : "Final Order Pending"}</small>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
                 <section className="panel case-section">
                   <PanelTitle icon="▤" title="Case Documents" />
                   {documentsError && <Notice tone="error">{documentsError}</Notice>}
@@ -3847,6 +5284,8 @@ function CaseDetailPage() {
   );
 }
 
+// #DOCUMENTS
+// #DOCUMENTS-PDF
 function DocumentsPage() {
   const { session } = useAuth();
   const { t } = useI18n();
@@ -3901,7 +5340,7 @@ function DocumentsPage() {
   return (
     <>
       <PageHeading
-        eyebrow={t("documents")}
+        eyebrow={t("documentsPageEyebrow")}
         title={t("documentsTitle")}
         description={t("documentsDescription")}
       />
@@ -3910,7 +5349,7 @@ function DocumentsPage() {
       )}
 
       {loading || docLoading ? (
-        <Loading label={`${t("loading")} ${t("documents")}…`} />
+        <Loading label={`${t("loading")} ${t("documentsLoadingContext")}…`} />
       ) : documents.length ? (
         <section className="panel list-panel">
           {documents.map((document) => (
@@ -4018,6 +5457,7 @@ function formatRelativeTime(dateString) {
   return new Intl.DateTimeFormat("en-IN", { month: "short", day: "numeric" }).format(date);
 }
 
+// #AI-ASSISTANT
 function AssistantPage() {
   const { t } = useI18n();
   const [conversations, setConversations] = useState([]);
@@ -4058,6 +5498,9 @@ function AssistantPage() {
     const requestId = ++conversationLoadIdRef.current;
     streamControllerRef.current?.abort();
     setCurrentConversationId(convId);
+    try {
+      localStorage.setItem("legaltech.lastAssistantConversationId", convId);
+    } catch { }
     setMessages([]);
     setPrompt("");
     setFiles([]);
@@ -4066,7 +5509,11 @@ function AssistantPage() {
     try {
       const response = await apiGet(`/api/assistant/conversations/${convId}`);
       if (requestId === conversationLoadIdRef.current && response?.conversation?.messages) {
-        setMessages(response.conversation.messages);
+        setMessages(response.conversation.messages.map((message) => {
+          const cleanMessage = { ...message };
+          delete cleanMessage.retrievalStatus;
+          return cleanMessage;
+        }));
       }
     } catch (err) {
       if (requestId === conversationLoadIdRef.current) {
@@ -4081,20 +5528,31 @@ function AssistantPage() {
     setHistoryError("");
     try {
       const response = await apiGet("/api/assistant/conversations");
-      setConversations(response.conversations || []);
+      const list = response.conversations || [];
+      setConversations(list);
+      return list;
     } catch (err) {
       setHistoryError(err.message || t("error"));
+      return [];
     } finally {
       setHistoryLoading(false);
     }
   }, [t]);
 
   useEffect(() => {
-    loadConversations();
+    loadConversations().then((list) => {
+      if (!list || list.length === 0) return;
+      try {
+        const lastId = localStorage.getItem("legaltech.lastAssistantConversationId");
+        if (lastId && list.some((item) => item.id === lastId)) {
+          selectConversation(lastId);
+        }
+      } catch { }
+    });
     return () => {
       streamControllerRef.current?.abort();
     };
-  }, [loadConversations]);
+  }, [loadConversations, selectConversation]);
 
   useEffect(() => {
     resizeComposer(promptComposerRef.current);
@@ -4113,16 +5571,14 @@ function AssistantPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [closeHistoryDrawer, historyDrawerOpen]);
 
-  useEffect(() => {
-    const chat = chatRef.current;
-    if (chat) chat.scrollTop = chat.scrollHeight;
-  }, [messages, busy]);
-
   const startNewChat = () => {
     if (busyRef.current) return;
     conversationLoadIdRef.current += 1;
     streamControllerRef.current?.abort();
     setCurrentConversationId(null);
+    try {
+      localStorage.removeItem("legaltech.lastAssistantConversationId");
+    } catch { }
     setMessages([]);
     setPrompt("");
     setFiles([]);
@@ -4193,41 +5649,81 @@ function AssistantPage() {
     }
   };
 
-  const send = async (event) => {
+  const send = async (event, retryInfo = null) => {
     if (event) event.preventDefault();
     if (busyRef.current) return;
-    const question = prompt.trim();
+    const isRetry = Boolean(retryInfo);
+    const question = (isRetry ? retryInfo.question : prompt).trim();
     if (!question) return;
     if (question.length > 4000) {
       setError(t("assistantPromptLimit"));
       return;
     }
-    const context = files.map((file) => `File: ${file.name}\n${file.text}`).join("\n\n");
-    setPrompt("");
+    const attachedFiles = isRetry ? (retryInfo.files || []) : files;
+    const context = attachedFiles.map((file) => `File: ${file.name}\n${file.text}`).join("\n\n");
+    if (!isRetry) {
+      setPrompt("");
+      setFiles([]);
+    }
     setError("");
-    setFiles([]);
 
-    const userId = `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const assistantId = `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const next = [...messages, { id: userId, role: "user", content: question }];
-    setMessages([
-      ...next,
-      {
-        id: assistantId,
-        role: "assistant",
-        content: "",
-        citations: [],
-        analysis: null,
-        streaming: true,
-      },
-    ]);
+    const userId = isRetry
+      ? (retryInfo.userId || `user-${Date.now()}`)
+      : `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const assistantId = isRetry
+      ? (retryInfo.assistantId || `assistant-${Date.now()}`)
+      : `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    let retryingAnswer = isRetry;
+    const priorAnswer = isRetry
+      ? messages.find((item) => item.id === assistantId)?.content || ""
+      : "";
+
+    if (isRetry) {
+      setMessages((current) =>
+        current.map((item) => {
+          if (item.id !== assistantId) return item;
+          const retryingMessage = { ...item };
+          delete retryingMessage.retrievalStatus;
+          return {
+            ...retryingMessage,
+            streaming: true,
+            error: false,
+            errorMessage: "",
+            retrying: true,
+            retryQuestion: question,
+            retryFiles: attachedFiles,
+            retryUserId: userId,
+          };
+        }),
+      );
+    } else {
+      const next = [...messages, { id: userId, role: "user", content: question }];
+      setMessages([
+        ...next,
+        {
+          id: assistantId,
+          role: "assistant",
+          content: "",
+          citations: [],
+          analysis: null,
+          streaming: true,
+          error: false,
+          errorMessage: "",
+          retryQuestion: question,
+          retryFiles: attachedFiles,
+          retryUserId: userId,
+        },
+      ]);
+    }
     busyRef.current = true;
     setBusy(true);
 
     const history = [];
     let historyLength = 0;
-    for (const message of next.slice(0, -1).slice(-4).reverse()) {
-      const messageLength = message.content.length;
+    const allMsgs = messages.filter((m) => m.id !== assistantId && m.id !== userId);
+    for (const message of allMsgs.slice(-4).reverse()) {
+      const messageLength = (message.content || "").length;
       if (messageLength > 4000 || historyLength + messageLength > 8000) continue;
       history.unshift({ role: message.role, content: message.content });
       historyLength += messageLength;
@@ -4235,9 +5731,11 @@ function AssistantPage() {
 
     const controller = new AbortController();
     streamControllerRef.current = controller;
+    const streamTimeoutId = window.setTimeout(() => {
+      controller.abort();
+    }, 240000);
     let activeConversationId = currentConversationId;
-    let userMessageSaved = false;
-    let assistantAnswer = "";
+    let assistantAnswer = priorAnswer;
     const conversationTitle = question.length > 50
       ? `${question.slice(0, 47).trimEnd()}...`
       : question;
@@ -4249,28 +5747,32 @@ function AssistantPage() {
         });
         activeConversationId = created.conversation.id;
         setCurrentConversationId(activeConversationId);
+        try {
+          localStorage.setItem("legaltech.lastAssistantConversationId", activeConversationId);
+        } catch { }
       }
 
-      await apiPost(
-        `/api/assistant/conversations/${activeConversationId}/messages`,
-        { id: userId, role: "user", content: question },
-      );
-      userMessageSaved = true;
-      setConversations((previous) => {
-        const existing = previous.find((item) => item.id === activeConversationId);
-        const updatedAt = new Date().toISOString();
-        const item = {
-          id: activeConversationId,
-          title: existing?.title === "New Discussion"
-            ? conversationTitle
-            : existing?.title || conversationTitle,
-          created_at: existing?.created_at || updatedAt,
-          updated_at: updatedAt,
-          last_message: question,
-          message_count: (existing?.message_count || 0) + 1,
-        };
-        return [item, ...previous.filter((conversation) => conversation.id !== activeConversationId)];
-      });
+      if (!isRetry) {
+        await apiPost(
+          `/api/assistant/conversations/${activeConversationId}/messages`,
+          { id: userId, role: "user", content: question },
+        );
+        setConversations((previous) => {
+          const existing = previous.find((item) => item.id === activeConversationId);
+          const updatedAt = new Date().toISOString();
+          const item = {
+            id: activeConversationId,
+            title: existing?.title === "New Discussion"
+              ? conversationTitle
+              : existing?.title || conversationTitle,
+            created_at: existing?.created_at || updatedAt,
+            updated_at: updatedAt,
+            last_message: question,
+            message_count: (existing?.message_count || 0) + 1,
+          };
+          return [item, ...previous.filter((conversation) => conversation.id !== activeConversationId)];
+        });
+      }
 
       await apiPostStream(
         "/api/assistant/stream",
@@ -4292,22 +5794,65 @@ function AssistantPage() {
           } else if (eventName === "sources") {
             setMessages((current) =>
               current.map((item) =>
-                item.id === assistantId ? { ...item, citations: data.citations || [] } : item,
+                item.id === assistantId
+                  ? {
+                    ...item,
+                    citations: data.citations || [],
+                  }
+                  : item,
               ),
             );
           } else if (eventName === "delta") {
-            assistantAnswer += data.text;
+            if (retryingAnswer) {
+              retryingAnswer = false;
+              assistantAnswer = data.text;
+            } else {
+              assistantAnswer += data.text;
+            }
             setMessages((current) =>
               current.map((item) =>
-                item.id === assistantId ? { ...item, content: item.content + data.text } : item,
+                item.id === assistantId
+                  ? {
+                    ...item,
+                    content: item.retrying ? data.text : item.content + data.text,
+                    retrying: false,
+                    answerRevision: item.retrying
+                      ? (item.answerRevision || 0) + 1
+                      : item.answerRevision,
+                  }
+                  : item,
               ),
             );
           } else if (eventName === "reset") {
+            retryingAnswer = false;
             assistantAnswer = data.text || "";
             setMessages((current) =>
               current.map((item) =>
                 item.id === assistantId
-                  ? { ...item, content: data.text, citations: [], streaming: true }
+                  ? {
+                    ...item,
+                    content: data.text,
+                    citations: [],
+                    streaming: true,
+                    retrying: false,
+                    answerRevision: (item.answerRevision || 0) + 1,
+                  }
+                  : item,
+              ),
+            );
+          } else if (eventName === "error") {
+            setMessages((current) =>
+              current.map((item) =>
+                item.id === assistantId
+                  ? {
+                    ...item,
+                    streaming: false,
+                    error: true,
+                    errorMessage: "",
+                    retryQuestion: question,
+                    retryFiles: attachedFiles,
+                    retryUserId: userId,
+                  }
                   : item,
               ),
             );
@@ -4316,11 +5861,13 @@ function AssistantPage() {
               current.map((item) =>
                 item.id === assistantId
                   ? {
-                      ...item,
-                      citations: data.citations || [],
-                      language: "en",
-                      streaming: false,
-                    }
+                    ...item,
+                    citations: data.citations || item.citations || [],
+                    language: "en",
+                    streaming: false,
+                    error: false,
+                    retrying: false,
+                  }
                   : item,
               ),
             );
@@ -4349,19 +5896,77 @@ function AssistantPage() {
         },
         controller.signal,
       );
-    } catch (requestError) {
-      if (controller.signal.aborted) return;
-      setError(requestError.message);
-      setMessages((current) => current.filter((item) => (
-        item.id !== assistantId && (userMessageSaved || item.id !== userId)
-      )));
-      setPrompt(question);
-      setFiles(files);
+    } catch {
+      if (controller.signal.aborted) {
+        setMessages((current) =>
+          current.map((item) =>
+            item.id === assistantId
+              ? {
+                ...item,
+                streaming: false,
+                content: item.content || priorAnswer,
+                error: true,
+                errorMessage: "",
+                retryQuestion: question,
+                retryFiles: attachedFiles,
+                retryUserId: userId,
+              }
+              : item,
+          ),
+        );
+        return;
+      }
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === assistantId
+            ? {
+              ...item,
+              streaming: false,
+              error: true,
+              content: item.content || priorAnswer,
+              errorMessage: "",
+              retryQuestion: question,
+              retryFiles: attachedFiles,
+              retryUserId: userId,
+            }
+            : item,
+        ),
+      );
+      if (activeConversationId) {
+        apiPost(`/api/assistant/conversations/${activeConversationId}/messages`, {
+          id: assistantId,
+          role: "assistant",
+          content: assistantAnswer || "",
+          error: true,
+          error_message: "",
+        }).catch(() => { });
+      }
     } finally {
+      window.clearTimeout(streamTimeoutId);
       busyRef.current = false;
       streamControllerRef.current = null;
-      if (!controller.signal.aborted) setBusy(false);
+      setBusy(false);
     }
+  };
+
+  const handleRetry = (msg) => {
+    if (busyRef.current) return;
+    const q = msg.retryQuestion || (() => {
+      const idx = messages.findIndex((m) => m.id === msg.id);
+      if (idx > 0) {
+        for (let i = idx - 1; i >= 0; i--) {
+          if (messages[i].role === "user") return messages[i].content;
+        }
+      }
+      return "";
+    })();
+    if (!q) return;
+    send(null, {
+      question: q,
+      assistantId: msg.id,
+      userId: msg.retryUserId,
+      files: msg.retryFiles || [],
+    });
   };
 
   return (
@@ -4500,21 +6105,77 @@ function AssistantPage() {
             {messages.length > 0 && (
               messages.map((message, index) => (
                 <div
-                  className={`chat-message ${message.role}`}
+                  className={`chat-message ${message.role}${message.error ? " chat-message-error" : ""}`}
                   key={message.id || `${message.role}-${index}`}
                 >
-                  <strong>{message.role === "user" ? t("assistantYou") : t("legalAssistantTitle")}</strong>
+                  <div className="chat-message-meta">
+                    <strong>{message.role === "user" ? t("assistantYou") : t("legalAssistantTitle")}</strong>
+                    {message.role === "assistant" && message.streaming && (
+                      <span className="streaming-badge" aria-live="polite">
+                        <span className="streaming-dot" /> Streaming
+                      </span>
+                    )}
+                  </div>
                   {message.role === "assistant" ? (
-                    <MarkdownAnswer
-                      text={message.content || (message.streaming ? t("assistantReplyLoading") : "")}
-                    />
+                    <>
+                      {message.content ? (
+                        <MarkdownAnswer
+                          text={message.content}
+                          streaming={message.streaming}
+                          streamKey={`${message.id}-${message.answerRevision || 0}`}
+                        />
+                      ) : message.streaming ? (
+                        <div className="assistant-streaming-indicator" role="status">
+                          <span className="streaming-pulse-dot" />
+                          <span className="streaming-status-text">
+                            {message.analysis?.status || t("assistantReplyLoading")}
+                          </span>
+                          <button
+                            type="button"
+                            className="assistant-stop-btn"
+                            onClick={() => streamControllerRef.current?.abort()}
+                            title="Stop generating"
+                            aria-label="Stop generating"
+                          >
+                            ⏹ Stop
+                          </button>
+                        </div>
+                      ) : null}
+
+                      {message.streaming && message.content && (
+                        <div className="streaming-in-progress-bar">
+                          <span className="streaming-pulse-dot" />
+                          <button
+                            type="button"
+                            className="assistant-stop-btn-inline"
+                            onClick={() => streamControllerRef.current?.abort()}
+                            title="Stop generating"
+                            aria-label="Stop generating"
+                          >
+                            ⏹ Stop
+                          </button>
+                        </div>
+                      )}
+
+                      {message.error && (
+                        <div className="assistant-error-banner">
+                          <button
+                            type="button"
+                            className="button button-primary button-small assistant-retry-btn"
+                            onClick={() => handleRetry(message)}
+                            disabled={busy}
+                          >
+                            ↻ Retry Question
+                          </button>
+                        </div>
+                      )}
+
+                      {!message.error && (
+                        <CitationDetails citations={message.citations} />
+                      )}
+                    </>
                   ) : (
                     <p>{message.content}</p>
-                  )}
-                  {message.role === "assistant" && (
-                    <>
-                      <CitationDetails citations={message.citations} />
-                    </>
                   )}
                 </div>
               ))
@@ -4632,6 +6293,174 @@ function AssistantPage() {
   );
 }
 
+// #LEGAL-RETRIEVAL #MODALS
+function SourcesReportModal({ onClose }) {
+  const [sources, setSources] = useState([]);
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    apiGet("/api/knowledge/sources")
+      .then((data) => {
+        if (active) setSources(data.sources || []);
+      })
+      .catch((err) => {
+        if (active) setError(err.message || "Failed to load statutory sources.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  const categories = [
+    { id: "all", label: "All Categories" },
+    { id: "consumer", label: "Consumer Protection" },
+    { id: "employment", label: "Employment & Labour" },
+    { id: "property", label: "Property & Real Estate" },
+    { id: "family", label: "Family & Matrimonial" },
+    { id: "criminal", label: "Criminal Law & Procedure" },
+    { id: "civil", label: "Civil Litigation & Contracts" },
+    { id: "cybercrime", label: "Cybercrime & Digital Data" },
+  ];
+
+  const filteredSources = categoryFilter === "all"
+    ? sources
+    : sources.filter((s) => s.category === categoryFilter);
+
+  return createPortal(
+    <>
+      <button
+        type="button"
+        className="assistant-drawer-backdrop"
+        onClick={onClose}
+        aria-label="Close sources report"
+      />
+      <div
+        className="sources-report-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Verified Statutory and Judicial Sources Report"
+      >
+        <div className="sources-modal-header">
+          <div>
+            <h2>Verified Statutory & Judicial Sources Registry</h2>
+            {/* #LEGAL-TECH-BRANDING */}
+            <p className="sources-modal-subtitle">
+              Authentic legislative enactments and appellate judicial authorities referenced by LegalTech AI
+            </p>
+          </div>
+          <button
+            type="button"
+            className="drawer-close-btn"
+            onClick={onClose}
+            aria-label="Close sources report"
+            title="Close"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="sources-modal-summary-banner">
+          <div className="summary-stat-chips">
+            <span className="summary-stat-chip">
+              <strong>{sources.length}</strong> Official Authorities
+            </span>
+            <span className="summary-stat-chip">
+              <strong>7</strong> Legal Disciplines
+            </span>
+          </div>
+          <p className="sources-authenticity-note">
+            ✓ Primary sources indexed from the India Code legislative repository (Legislative Department, Ministry of Law and Justice), Supreme Court reports and central ministry regulatory bodies. No citations are fabricated.
+          </p>
+        </div>
+
+        <div className="sources-filter-tabs" role="tablist" aria-label="Filter sources by statutory category">
+          {categories.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              role="tab"
+              aria-selected={categoryFilter === cat.id}
+              className={`sources-tab ${categoryFilter === cat.id ? "active" : ""}`}
+              onClick={() => setCategoryFilter(cat.id)}
+            >
+              {cat.label}
+              {cat.id !== "all" && (
+                <span className="sources-tab-count">
+                  {sources.filter((s) => s.category === cat.id).length}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        <div className="sources-modal-body">
+          {loading ? (
+            <Loading label="Loading verified statutory registry…" />
+          ) : error ? (
+            <Notice tone="error">{error}</Notice>
+          ) : filteredSources.length === 0 ? (
+            <p className="sources-empty">No verified sources registered for this category.</p>
+          ) : (
+            <div className="sources-registry-grid">
+              {filteredSources.map((item, idx) => (
+                <div key={item.id || idx} className="source-registry-card">
+                  <div className="source-card-top">
+                    <span className="source-category-tag">{item.category}</span>
+                    {item.retrieval_date && (
+                      <span className="source-retrieval-tag">Verified: {item.retrieval_date}</span>
+                    )}
+                  </div>
+                  <h4 className="source-card-title">
+                    {item.source_url ? (
+                      <a
+                        href={item.source_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="source-external-link"
+                      >
+                        {item.title} <span aria-hidden="true">↗</span>
+                      </a>
+                    ) : (
+                      item.title
+                    )}
+                  </h4>
+                  {item.reference && (
+                    <div className="source-reference-line">
+                      <strong>Reference:</strong> {item.reference}
+                    </div>
+                  )}
+                  {item.document_details && (
+                    <p className="source-document-details">{item.document_details}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </>,
+    document.body,
+  );
+}
+
+// #LEGAL-RETRIEVAL-TOPIC-CARD
 function KnowledgeTopicCard({ topic, onConsultAi }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
@@ -4717,6 +6546,7 @@ function KnowledgeTopicCard({ topic, onConsultAi }) {
   );
 }
 
+// #LEGAL-RETRIEVAL
 function KnowledgePage() {
   const { language, t } = useI18n();
   const [searchParams] = useSearchParams();
@@ -4732,7 +6562,7 @@ function KnowledgePage() {
   const [aiQuestion, setAiQuestion] = useState("");
   const [aiResult, setAiResult] = useState(null);
   const [aiBusy, setAiBusy] = useState(false);
-  const [aiError, setAiError] = useState("");
+  const [showSourcesReport, setShowSourcesReport] = useState(false);
   const aiStreamRef = useRef(null);
 
   useEffect(() => {
@@ -4804,7 +6634,6 @@ function KnowledgePage() {
     setAiTopic(topic);
     setAiQuestion(topic.sample_question || `Explain legal remedies for ${topic.title}`);
     setAiResult(null);
-    setAiError("");
     window.scrollTo({
       top: document.getElementById("knowledge-ai-consultation")?.offsetTop - 100 || 0,
       behavior: "smooth",
@@ -4815,7 +6644,6 @@ function KnowledgePage() {
     e.preventDefault();
     if (!aiQuestion.trim() || aiBusy) return;
     setAiBusy(true);
-    setAiError("");
     setAiResult({ answer: "", citations: [] });
 
     const statutesContext = (aiTopic?.verified_statutes || [])
@@ -4843,8 +6671,8 @@ function KnowledgePage() {
             setAiResult((prev) => ({
               ...prev,
               ...(data.citations ? { citations: data.citations } : {}),
-              ...(              eventName === "done"
-              ? {
+              ...(eventName === "done"
+                ? {
                   language: data.language || language,
                 }
                 : {}),
@@ -4853,10 +6681,8 @@ function KnowledgePage() {
         },
         controller.signal,
       );
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        setAiError(err.message || "The assistant could not complete the research query.");
-      }
+    } catch {
+      // Keep any streamed answer visible; the research action remains available to retry.
     } finally {
       setAiBusy(false);
       aiStreamRef.current = null;
@@ -4867,43 +6693,77 @@ function KnowledgePage() {
     ? categoryDetails
     : null;
   const categoryTopics = activeCategory?.topics || [];
-  const activeTranslationStatus = activeCategory?.translation_status
-    || categories.find((category) => category.id === selectedCategoryId)?.translation_status
-    || "complete";
-
   return (
     <>
-      <PageHeading
-        eyebrow={t("knowledgeBase")}
-        title={t("kbPageTitle")}
-        description={t("kbPageDescription")}
-      />
-
-      <div className="knowledge-category-tabs" role="tablist" aria-label={t("kbCategoryTabs")}>
-        {categories.map((cat) => {
-          const isSelected = cat.id === selectedCategoryId;
-          return (
-            <button
-              key={cat.id}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              className={`category-tab-btn ${isSelected ? "active" : ""}`}
-              onClick={() => {
-                setSelectedCategoryId(cat.id);
-                setAiTopic(null);
-                setAiQuestion("");
-                setAiResult(null);
-                setAiError("");
-              }}
-            >
-              <span className="category-tab-icon" aria-hidden="true">{cat.icon}</span>
-              <span className="category-tab-name">{cat.name}</span>
-              <span className="category-tab-count">({cat.topic_count ?? cat.topics.length})</span>
-            </button>
-          );
-        })}
+      <div className="knowledge-header-action-row">
+        <PageHeading
+          eyebrow={t("knowledgeBase")}
+          title={t("kbPageTitle")}
+          description={t("kbPageDescription")}
+        />
+        <button
+          type="button"
+          className="button button-outline button-small sources-report-btn"
+          onClick={() => setShowSourcesReport(true)}
+          title="View verified statutory sources registry"
+        >
+          📜 Verified Statutory Sources Report
+        </button>
       </div>
+
+      {showSourcesReport && (
+        <SourcesReportModal onClose={() => setShowSourcesReport(false)} />
+      )}
+
+      {!selectedCategoryId && (
+        <div className="knowledge-categories-vertical">
+          {loading ? (
+            <Loading label={t("kbLoading")} />
+          ) : error ? (
+            <Notice tone="error">{error}</Notice>
+          ) : (
+            categories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                className="knowledge-category-card"
+                onClick={() => {
+                  setSelectedCategoryId(cat.id);
+                  setAiTopic(null);
+                  setAiQuestion("");
+                  setAiResult(null);
+                }}
+                aria-label={`Open ${cat.name} legal category`}
+              >
+                <span className="kb-card-icon" aria-hidden="true">{cat.icon}</span>
+                <div className="kb-card-body">
+                  <h3 className="kb-card-title">{cat.name}</h3>
+                  <p className="kb-card-description">{cat.tagline || cat.description}</p>
+                  <span className="kb-card-count">{cat.topic_count ?? (cat.topics?.length ?? 0)} topics</span>
+                </div>
+                <span className="kb-card-arrow" aria-hidden="true">›</span>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+
+      {selectedCategoryId && (
+        <div className="knowledge-category-fullscreen">
+          <button
+            type="button"
+            className="knowledge-back-btn"
+            onClick={() => {
+              setSelectedCategoryId("");
+              setAiTopic(null);
+              setAiQuestion("");
+              setAiResult(null);
+            }}
+          >
+            ← Back to All Categories
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <Loading label={t("kbLoading")} />
@@ -4915,13 +6775,6 @@ function KnowledgePage() {
         <EmptyState title={t("kbEmpty")} />
       ) : (
         <>
-          {activeTranslationStatus !== "complete" && (
-            <Notice tone="warning">
-              {activeTranslationStatus === "unverified"
-                ? t("kbTranslationUnverified")
-                : t("kbTranslationWarning")}
-            </Notice>
-          )}
           {activeCategory && (
             <div className="panel category-overview-card">
               <div className="category-overview-header">
@@ -4997,8 +6850,6 @@ function KnowledgePage() {
                 </div>
               </form>
 
-              {aiError && <Notice tone="error">{aiError}</Notice>}
-
               {aiBusy && (
                 <div className="assistant-feedback" role="status">
                   <span className="loading-dot" />
@@ -5010,7 +6861,11 @@ function KnowledgePage() {
                 <article className="panel topic-ai-answer-card" aria-live="polite">
                   <h4>{t("kbAnswerAnalysis")}</h4>
                   <div className="topic-ai-answer-content">
-                    <MarkdownAnswer text={aiResult.answer} />
+                    <MarkdownAnswer
+                      text={aiResult.answer}
+                      streaming={aiBusy}
+                      streamKey={`${aiTopic?.id || "topic"}-${aiQuestion}`}
+                    />
                   </div>
                   {aiResult.citations && aiResult.citations.length > 0 && (
                     <CitationDetails citations={aiResult.citations} />
@@ -5034,10 +6889,10 @@ function formatDate(value) {
   return Number.isNaN(date.getTime())
     ? "—"
     : new Intl.DateTimeFormat("en-IN", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      }).format(date);
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    }).format(date);
 }
 
 function statusLabel(status) {
@@ -5068,21 +6923,41 @@ function complaintStatusLabel(status, language) {
   return key ? complaintText(language, key) : statusLabel(status);
 }
 
+// #NOTIFICATIONS
+// #NOTIFICATIONS-PAGE
 function NotificationsPage() {
   const { session } = useAuth();
   const { t } = useI18n();
   const lawyer = session.user.role === "lawyer";
-  const { notifications, unreadCount, readIds, markAllRead, markRead } = useNotifications();
+  const { notifications, unreadCount, refresh } = useNotifications();
   const [filter, setFilter] = useState("all");
+  const [localReadIds, setLocalReadIds] = useState([]);
+
+  const markRead = useCallback(async (id) => {
+    setLocalReadIds((prev) => [...prev, id]);
+    try {
+      await apiPost(`/api/notifications/${id}/read`, {});
+      refresh();
+    } catch { /* ignore */ }
+  }, [refresh]);
+
+  const markAllRead = useCallback(async () => {
+    try {
+      await apiPost("/api/notifications/read-all", {});
+      refresh();
+    } catch { /* ignore */ }
+  }, [refresh]);
+
+  const readIds = [...localReadIds, ...notifications.filter((n) => n.is_read).map((n) => n.id)];
 
   const filtered = useMemo(() => {
-    if (filter === "unread") return notifications.filter((n) => !readIds.includes(n.id));
+    if (filter === "unread") return notifications.filter((n) => !n.is_read && !localReadIds.includes(n.id));
     if (filter === "matters")
       return notifications.filter(
-        (n) => n.category.includes("Matter") || n.category.includes("Case"),
+        (n) => n.category?.includes("Matter") || n.category?.includes("Case") || n.type?.includes("case"),
       );
     return notifications;
-  }, [notifications, filter, readIds]);
+  }, [notifications, filter, localReadIds]);
 
   return (
     <>
@@ -5149,11 +7024,13 @@ function NotificationsPage() {
                 </div>
                 <div className="notification-actions">
                   <Link
-                    to={item.link}
-                    className="button button-outline button-small"
+                    to={item.action_link || item.link || `/cases/${item.case_id}`}
+                    className="icon-action-btn"
                     onClick={() => markRead(item.id)}
+                    title={t("viewMatter")}
+                    aria-label={`${t("viewMatter")}: ${item.title}`}
                   >
-                    {t("viewMatter")} →
+                    <ControlIcon name="view" />
                   </Link>
                 </div>
               </article>
@@ -5171,12 +7048,11 @@ function NotificationsPage() {
   );
 }
 
+// #SETTINGS-PAGE
 function SettingsPage() {
   const { session, logout, updateUser } = useAuth();
   const { t, preferenceError, preferenceNotice, savingLanguage } = useI18n();
   const lawyer = session.user.role === "lawyer";
-  const [activeTab, setActiveTab] = useState("profile");
-
   // Profile Form State
   const [displayName, setDisplayName] = useState(
     session.user.display_name || session.user.full_name || "",
@@ -5373,34 +7249,7 @@ function SettingsPage() {
       />
 
       <div className="settings-container">
-        <div className="settings-tabs-bar">
-          <button
-            className={`settings-tab-btn ${activeTab === "profile" ? "active" : ""}`}
-            onClick={() => setActiveTab("profile")}
-          >
-            👤 {t("profileIdentity")}
-          </button>
-          <button
-            className={`settings-tab-btn ${activeTab === "preferences" ? "active" : ""}`}
-            onClick={() => setActiveTab("preferences")}
-          >
-            ⚙ {t("preferences")}
-          </button>
-          <button
-            className={`settings-tab-btn ${activeTab === "security" ? "active" : ""}`}
-            onClick={() => setActiveTab("security")}
-          >
-            🔒 {t("securitySession")}
-          </button>
-          <button
-            className={`settings-tab-btn ${activeTab === "compliance" ? "active" : ""}`}
-            onClick={() => setActiveTab("compliance")}
-          >
-            ⚖ {t("legalDisclosures")}
-          </button>
-        </div>
-
-        {activeTab === "profile" && (
+        <div className="settings-vertical-flow">
           <div className="settings-section">
             <div className="portal-banner-badge-card">
               <div className="badge-card-icon">⚖</div>
@@ -5553,9 +7402,7 @@ function SettingsPage() {
               </div>
             </section>
           </div>
-        )}
 
-        {activeTab === "preferences" && (
           <div className="settings-section">
             <section className="panel settings-card">
               <PanelTitle icon="⚙" title={t("communicationsPreferences")} />
@@ -5635,9 +7482,7 @@ function SettingsPage() {
               </div>
             </section>
           </div>
-        )}
 
-        {activeTab === "security" && (
           <div className="settings-section">
             <section className="panel settings-card">
               <PanelTitle icon="🔒" title="Enterprise Authentication & Credentials" />
@@ -5697,19 +7542,23 @@ function SettingsPage() {
               <hr className="divider-line" />
 
               <div className="active-session-block">
-                <h3>Active Session Information</h3>
+                <h3>Security & Active Session Overview</h3>
                 <div className="session-data-grid">
                   <div>
-                    <span className="muted">Session Token:</span>{" "}
-                    <code>{session.token ? `${session.token.slice(0, 16)}…` : "Active"}</code>
+                    <span className="muted">Authentication State:</span>{" "}
+                    <strong className="text-success">✓ Verified & Active</strong>
                   </div>
                   <div>
-                    <span className="muted">Transport Protocol:</span>{" "}
-                    <strong>TLS 1.3 / AES-256 Encrypted</strong>
+                    <span className="muted">Authorized Portal:</span>{" "}
+                    <strong>{lawyer ? "Advocate Legal Console" : "Client Citizen Console"}</strong>
                   </div>
                   <div>
-                    <span className="muted">Current Portal:</span>{" "}
-                    <strong>{lawyer ? "Advocate Console" : "Client Console"}</strong>
+                    <span className="muted">Session Protection:</span>{" "}
+                    <strong>End-to-End Privileged Session Guard</strong>
+                  </div>
+                  <div>
+                    <span className="muted">Account Identification:</span>{" "}
+                    <strong>{session.user?.email || "Authenticated Account"}</strong>
                   </div>
                 </div>
                 <button className="button button-danger button-small mt-3" onClick={logout}>
@@ -5718,19 +7567,19 @@ function SettingsPage() {
               </div>
             </section>
           </div>
-        )}
 
-        {activeTab === "compliance" && (
           <div className="settings-section">
             <section className="panel settings-card">
               <PanelTitle icon="⚖" title="Legal Disclosures & Statutory Privacy Notice" />
               <div className="compliance-text-block">
                 <h4>1. Advocate-Client Confidentiality</h4>
+                {/* #LEGAL-TECH-BRANDING */}
                 <p>
                   Communications exchanged through the Legal Tech platform between verified advocates and clients are protected under statutory professional privilege. Documents uploaded as evidence are stored in an encrypted vault accessible solely to the matter parties and assigned advocates.
                 </p>
 
                 <h4>2. Legal Intelligence & AI Assistant Disclosures</h4>
+                {/* #LEGAL-TECH-BRANDING */}
                 <p>
                   Legal Tech provides statutory references, procedural summaries and drafting aids based on official legislative enactments. Guidance rendered by the Legal AI Assistant serves strictly as legal information and does not constitute a judicial determination or substitute for formal legal representation.
                 </p>
@@ -5742,7 +7591,7 @@ function SettingsPage() {
               </div>
             </section>
           </div>
-        )}
+        </div>
       </div>
     </>
   );

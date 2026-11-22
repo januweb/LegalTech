@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import time
 from urllib.parse import urlparse
 
@@ -21,15 +22,19 @@ GROQ_MODEL = os.getenv("GROQ_RETRIEVAL_MODEL", "openai/gpt-oss-20b")
 MAX_QUERY_CHARS = 4000
 MAX_EVIDENCE_ITEMS = 2
 MAX_EXCERPT_CHARS = 600
-GROQ_RETRIEVAL_DEADLINE_SECONDS = max(
-    0.1,
-    float(os.getenv("GROQ_RETRIEVAL_DEADLINE_SECONDS", "5")),
+GROQ_RETRIEVAL_DEADLINE_SECONDS = min(
+    10.0,
+    max(0.1, float(os.getenv("GROQ_RETRIEVAL_DEADLINE_SECONDS", "8"))),
 )
 HTTP_SESSION = requests.Session()
 HTTP_SESSION.mount(
     "https://",
     HTTPAdapter(max_retries=Retry(total=0), pool_connections=8, pool_maxsize=16),
 )
+
+
+class LegalRetrievalUnavailable(RuntimeError):
+    """Groq could not complete a usable legal retrieval request."""
 
 
 def retrieve_legal_evidence(query: str, language: str = "en") -> list[dict[str, str]]:
@@ -40,9 +45,10 @@ def retrieve_legal_evidence(query: str, language: str = "en") -> list[dict[str, 
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
         logger.info("Groq legal retrieval skipped because GROQ_API_KEY is not configured.")
-        return []
+        raise LegalRetrievalUnavailable("Groq legal retrieval is not configured.")
 
     started = time.perf_counter()
+    status_code = None
     try:
         response = HTTP_SESSION.post(
             os.getenv("GROQ_API_URL") or GROQ_API_URL,
@@ -73,7 +79,8 @@ def retrieve_legal_evidence(query: str, language: str = "en") -> list[dict[str, 
                     {"role": "user", "content": query.strip()[:MAX_QUERY_CHARS]},
                 ],
                 "temperature": 0,
-                "max_completion_tokens": 300,
+                "max_completion_tokens": 2048,
+                "reasoning_effort": "low",
                 "tool_choice": "required",
                 "tools": [{"type": "browser_search"}],
             },
@@ -89,16 +96,25 @@ def retrieve_legal_evidence(query: str, language: str = "en") -> list[dict[str, 
                 read=max(
                     0.1,
                     min(
-                        float(os.getenv("GROQ_RETRIEVAL_READ_TIMEOUT", "5")),
+                        float(os.getenv("GROQ_RETRIEVAL_READ_TIMEOUT", "15")),
                         GROQ_RETRIEVAL_DEADLINE_SECONDS,
                     ),
                 ),
             ),
         )
+        status_code = getattr(response, "status_code", None)
         response.raise_for_status()
         payload = response.json()
-        content = payload["choices"][0]["message"]["content"]
-        decoded = json.loads(content)
+        choices = payload.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise ValueError("Groq returned no legal search results.")
+        message = choices[0].get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("Groq returned an empty legal search response.")
+        decoded = _decode_evidence_payload(content)
+        if not isinstance(decoded, dict):
+            raise ValueError("Groq returned invalid legal search results.")
         raw_evidence = decoded.get("evidence")
         if not isinstance(raw_evidence, list):
             raise ValueError("Groq returned no evidence array.")
@@ -150,10 +166,41 @@ def retrieve_legal_evidence(query: str, language: str = "en") -> list[dict[str, 
         KeyError,
         TypeError,
         IndexError,
+        AttributeError,
     ) as exc:
+        status_code = status_code or getattr(
+            getattr(exc, "response", None),
+            "status_code",
+            None,
+        )
         logger.warning(
-            "Groq legal retrieval unavailable duration_ms=%.1f error=%s",
+            "Groq legal retrieval unavailable duration_ms=%.1f status=%s error=%s",
             (time.perf_counter() - started) * 1000,
+            status_code,
             type(exc).__name__,
         )
-        return []
+        raise LegalRetrievalUnavailable(
+            "Groq legal retrieval did not return usable evidence."
+        ) from exc
+
+
+def _decode_evidence_payload(content: str) -> dict:
+    candidate = content.strip()
+    fenced_json = re.search(
+        r"```(?:json)?\s*(.*?)\s*```",
+        candidate,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if fenced_json:
+        candidate = fenced_json.group(1).strip()
+    try:
+        decoded = json.loads(candidate)
+    except json.JSONDecodeError:
+        object_start = candidate.find("{")
+        object_end = candidate.rfind("}")
+        if object_start < 0 or object_end <= object_start:
+            raise
+        decoded = json.loads(candidate[object_start:object_end + 1])
+    if not isinstance(decoded, dict):
+        raise ValueError("Groq returned invalid legal search results.")
+    return decoded

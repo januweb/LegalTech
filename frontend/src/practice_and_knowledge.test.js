@@ -153,7 +153,7 @@ test("Knowledge Base keeps category content and removes the search controls", as
   assert.match(knowledgePage, /\/api\/knowledge\/categories\?language=\$\{encodeURIComponent\(language\)\}/);
   assert.match(knowledgePage, /metadata_only=true/);
   assert.match(knowledgePage, /\/api\/knowledge\/categories\/\$\{encodeURIComponent\(selectedCategoryId\)\}/);
-  assert.match(knowledgePage, /kbTranslationWarning/);
+  assert.doesNotMatch(knowledgePage, /kbTranslationWarning|kbTranslationUnverified/);
   assert.match(source, /kbRights/);
   assert.match(source, /kbProcedure/);
   assert.match(knowledgePage, /categoryTopics\.map/);

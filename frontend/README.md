@@ -14,7 +14,7 @@ Open <http://localhost:5173>. Vite proxies `/api` requests to
 `http://127.0.0.1:5000` by default. Set `VITE_PROXY_TARGET` if the backend
 uses a different address.
 
-Groq is the primary model for questions, legal explanations, case chat, and
+Groq is the primary model for questions, legal explanations, case chat and
 complaint reviews. The Flask backend retrieves relevant legal information
 through Groq's browser-search tool when appropriate and supplies validated
 excerpts to the answer model. Local Ollama `qwen2.5:3b` handles complaint-field
@@ -39,7 +39,7 @@ models. Retrieval uses `GROQ_CONNECT_TIMEOUT` and `GROQ_READ_TIMEOUT`; answer
 generation uses `GROQ_ANSWER_CONNECT_TIMEOUT` and `GROQ_ANSWER_READ_TIMEOUT`.
 `GROQ_MAX_TOKENS` limits answer length. Keep `GROQ_API_KEY` server-side; never
 put it in frontend variables or commit it. Qwen uses `OLLAMA_URL`,
-`OLLAMA_CONNECT_TIMEOUT`, and `OLLAMA_READ_TIMEOUT`.
+`OLLAMA_CONNECT_TIMEOUT` and `OLLAMA_READ_TIMEOUT`.
 
 For Docker, run Ollama with a host-reachable listener in a separate PowerShell
 window if Ollama is not already running:
@@ -62,7 +62,7 @@ $env:JWT_SECRET = "your-local-development-secret"
 
 The benchmark prints measured request durations and cache-hit headers. It
 requires the backend, MongoDB, Redis, Ollama with the model pulled, a configured
-Groq key for retrieval and primary-model requests, and a valid benchmark user
+Groq key for retrieval and primary-model requests and a valid benchmark user
 ID. It does not report synthetic timing estimates.
 
 ## Run with Docker Compose
@@ -94,14 +94,14 @@ npm run dev
 ```
 
 Check `http://localhost:5000/api/health`; MongoDB and Redis should report
-`connected`, Ollama should report `model_available`, and Groq should report
+`connected`, Ollama should report `model_available` and Groq should report
 `configured`.
 
 ## Backend capabilities reflected in the UI
 
 The app only displays complaint/case counts returned for the signed-in
 account. The current backend has no hearing calendar, earnings, direct
-client-messaging, support-ticket, lawyer profile/verification, or complaint
+client-messaging, support-ticket, lawyer profile/verification or complaint
 evidence-attachment APIs. Case documents indexed through the case chat are
 not formal evidence filings. The Documents page lists generated PDF dossiers
 for cases available to the signed-in account; authorized case participants can

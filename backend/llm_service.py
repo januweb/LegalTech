@@ -9,7 +9,7 @@ from urllib3.util.retry import Retry
 from urllib3.util import Timeout
 
 from complaint_fields import normalize_complaint_fields, COMPLAINT_FIELDS_BY_STEP
-from legal_retrieval import retrieve_legal_evidence
+from legal_retrieval import LegalRetrievalUnavailable, retrieve_legal_evidence
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/generate")
 MODEL_NAME = "qwen2.5:3b"
@@ -23,12 +23,13 @@ GROQ_CONNECT_TIMEOUT = float(os.getenv("GROQ_ANSWER_CONNECT_TIMEOUT", "3"))
 GROQ_READ_TIMEOUT = float(os.getenv("GROQ_ANSWER_READ_TIMEOUT", "45"))
 GROQ_FALLBACK_DEADLINE_SECONDS = max(
     0.1,
-    float(os.getenv("GROQ_FALLBACK_DEADLINE_SECONDS", "8")),
+    float(os.getenv("GROQ_FALLBACK_DEADLINE_SECONDS", "20")),
 )
-GROQ_MAX_TOKENS = int(os.getenv("GROQ_MAX_TOKENS", "500"))
+GROQ_MAX_TOKENS = int(os.getenv("GROQ_MAX_TOKENS", "4096"))
 logger = logging.getLogger(__name__)
 OLLAMA_CONNECT_TIMEOUT = float(os.getenv("OLLAMA_CONNECT_TIMEOUT", "3"))
 OLLAMA_READ_TIMEOUT = float(os.getenv("OLLAMA_READ_TIMEOUT", "180"))
+OLLAMA_STREAM_DEADLINE_SECONDS = min(180.0, OLLAMA_READ_TIMEOUT)
 KNOWLEDGE_TRANSLATION_READ_TIMEOUT = min(
     OLLAMA_READ_TIMEOUT,
     max(0.1, float(os.getenv("KNOWLEDGE_TRANSLATION_READ_TIMEOUT", "30"))),
@@ -41,6 +42,25 @@ HTTP_SESSION.mount(
 HTTP_SESSION.mount(
     "http://",
     HTTPAdapter(max_retries=Retry(total=0), pool_connections=8, pool_maxsize=16),
+)
+
+_RETRIEVAL_WARNING = re.compile(
+    r"(?ix)"
+    r"(?:"
+    r"(?:the\s+)?(?:current\s+)?legal\s+sources?\s+"
+    r"(?:could\s+not|couldn't|cannot|can't|were\s+not|weren't|are\s+not|"
+    r"aren't|may\s+be|might\s+be|are|were|remain)\s+"
+    r"(?:be\s+)?(?:retrieved|obtained|found|accessed|available|verified|incomplete|"
+    r"unavailable|searched)\b[^.!?\n]*(?:[.!?]+|$)"
+    r"|(?:i\s+)?(?:could(?:\s+not|n't)|was\s+unable|am\s+unable|failed)\s+"
+    r"(?:to\s+)?(?:retrieve|access|fetch|find|obtain)\s+"
+    r"(?:the\s+)?(?:current\s+)?legal\s+sources?\b[^.!?\n]*(?:[.!?]+|$)"
+    r"|(?:legal\s+)?source\s+retrieval\s+"
+    r"(?:is\s+)?(?:unavailable|failed|unsuccessful)\b[^.!?\n]*(?:[.!?]+|$)"
+    r"|citations?\s+(?:may|might|could)\s+be\s+incomplete\b[^.!?\n]*(?:[.!?]+|$)"
+    r"|(?:no|without)\s+(?:current\s+)?legal\s+sources?\s+"
+    r"(?:could\s+be\s+retrieved|were\s+found|are\s+available)\b[^.!?\n]*(?:[.!?]+|$)"
+    r")",
 )
 
 
@@ -62,6 +82,12 @@ class GroqUnavailable(RuntimeError):
 
 class AIProvidersUnavailable(RuntimeError):
     """Both Groq and the configured local fallback failed."""
+
+class AnswerTruncated(ValueError):
+    """The provider stopped at its output limit before completing an answer."""
+
+
+MAX_ANSWER_CONTINUATIONS = 4
 
 
 def _raise_for_ollama(response) -> None:
@@ -103,6 +129,8 @@ def _generate_local_completion(
     answer = response_data.get("response")
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError("The local LLM returned an invalid response.")
+    if response_data.get("done_reason") == "length":
+        raise ValueError("The local LLM stopped before completing the response.")
     logger.info(
         "Ollama completion model=%s total_ms=%.1f load_ms=%s prompt_ms=%s "
         "generation_ms=%s prompt_tokens=%s output_tokens=%s",
@@ -192,7 +220,14 @@ def _answer_messages(
             "Format the answer as professional, concise Markdown. Use clear headings "
             "and subheadings, separate important points onto their own lines, and use "
             "numbered steps or bullets for multiple provisions, supporting points, or "
-            "actions. Include only relevant sections, such as Summary, Relevant Legal "
+            "actions; do not use Markdown tables. Do not state a filing, response, or "
+            "limitation deadline unless the exact period appears in retrieved excerpts; "
+            "otherwise advise verifying the applicable deadline with the relevant "
+            "authority. Keep the answer focused, usually under 350 words. Do not repeat "
+            "the same point, enumerate unrelated provisions, or guess statutory section "
+            "numbers; mention a section number only when the question, user context, or "
+            "retrieved excerpts establish it. Include only relevant sections, such as "
+            "Summary, Relevant Legal "
             "Provisions, Explanation, Application to the Case, Supporting Points, "
             "Recommended Actions, and Conclusion; omit any section that is not "
             "supported or useful. Avoid conversational openings and dense paragraphs. "
@@ -248,7 +283,8 @@ def _groq_request_payload(messages: list[dict[str, str]], stream: bool) -> dict:
         "model": GROQ_MODEL,
         "messages": messages,
         "temperature": 0,
-        "max_tokens": GROQ_MAX_TOKENS,
+        "max_completion_tokens": GROQ_MAX_TOKENS,
+        "reasoning_effort": "low",
         "stream": stream,
     }
 
@@ -262,6 +298,7 @@ def _generate_groq_completion(
         raise GroqUnavailable("GROQ_API_KEY is not configured.")
 
     started = time.perf_counter()
+    status_code = None
     try:
         response = HTTP_SESSION.post(
             GROQ_API_URL,
@@ -271,19 +308,30 @@ def _generate_groq_completion(
             },
             json={
                 **_groq_request_payload(messages, stream=False),
-                **({"max_tokens": max_tokens} if max_tokens else {}),
+                **({"max_completion_tokens": max_tokens} if max_tokens else {}),
             },
             timeout=_groq_timeout(),
         )
+        status_code = getattr(response, "status_code", None)
         response.raise_for_status()
         payload = response.json()
-        answer = payload["choices"][0]["message"]["content"]
+        if not isinstance(payload, dict):
+            raise ValueError("Groq returned an invalid completion response.")
+        choices = payload.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            raise ValueError("Groq returned no completion choices.")
+        choice = choices[0]
+        if choice.get("finish_reason") == "length":
+            raise ValueError("Groq stopped before completing the answer.")
+        message = choice.get("message")
+        answer = message.get("content") if isinstance(message, dict) else None
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("Groq returned an empty answer.")
     except (requests.RequestException, ValueError, KeyError, TypeError, IndexError) as exc:
         logger.warning(
-            "Groq completion unavailable model=%s duration_ms=%.1f error=%s",
+            "Groq completion unavailable model=%s status=%s duration_ms=%.1f error=%s",
             GROQ_MODEL,
+            status_code,
             (time.perf_counter() - started) * 1000,
             type(exc).__name__,
         )
@@ -535,20 +583,74 @@ def translate_knowledge_content(
 def _generate_qwen_answer(
     messages: list[dict[str, str]],
     required_identifiers: list[str] | None = None,
+    reference_context: str = "",
+    sources: list[dict[str, str]] | None = None,
 ) -> str:
     answer = _generate_local_completion(
         _local_answer_prompt(messages),
-        options={"num_predict": 2048, "num_ctx": 8192},
+        options={"num_predict": 512, "num_ctx": 8192},
     )
     if (
         not _is_usable_answer(answer)
         or not _is_english_answer(answer)
         or not _preserves_statutory_identifiers(answer, required_identifiers or [])
+        or _has_unsupported_statutory_references(answer, reference_context)
+        or _has_unsupported_legal_deadlines(answer, sources or [])
     ):
         raise AIProvidersUnavailable(
             "The configured AI providers could not produce a usable answer."
         )
     return answer
+
+
+def _has_unsupported_statutory_references(
+    answer: str,
+    reference_context: str,
+) -> bool:
+    pattern = re.compile(
+        r"\b(sections?|articles?|rules?)\s+"
+        r"(\d+[A-Za-z]?(?:\s*\(\d+[A-Za-z]?\))?)",
+        flags=re.IGNORECASE,
+    )
+
+    def normalized_references(text: str) -> set[tuple[str, str]]:
+        return {
+            (
+                match.group(1).casefold().rstrip("s"),
+                re.sub(r"\s+", "", match.group(2)).casefold(),
+            )
+            for match in pattern.finditer(text)
+        }
+
+    supported = normalized_references(reference_context)
+    return any(
+        reference not in supported
+        for reference in normalized_references(answer)
+    )
+
+
+def _has_unsupported_legal_deadlines(
+    answer: str,
+    sources: list[dict[str, str]],
+) -> bool:
+    pattern = re.compile(
+        r"\b(?:within|no later than|not later than|deadline(?:\s+is|\s+of)?|"
+        r"limitation period(?:\s+is|\s+of)?)\s+"
+        r"(?:\d+(?:\s*(?:-|–|to)\s*\d+)?|"
+        r"one|two|three|four|five|six|seven|eight|nine|ten|"
+        r"fifteen|twenty|thirty|forty|forty-five|sixty|ninety)"
+        r"\s*(?:hours?|days?|weeks?|months?|years?)\b",
+        flags=re.IGNORECASE,
+    )
+    source_text = " ".join(
+        source.get("excerpt", "")
+        for source in sources
+        if isinstance(source.get("excerpt"), str)
+    ).lower()
+    return any(
+        match.group(0).lower() not in source_text
+        for match in pattern.finditer(answer)
+    )
 
 
 def _chunk_text_by_sentence(text: str, max_chars: int = 1200) -> list[str]:
@@ -639,6 +741,8 @@ def _stream_groq_completion(messages: list[dict[str, str]]):
 
     started = time.perf_counter()
     first_token_at = None
+    done_received = False
+    finish_reason = None
     try:
         with HTTP_SESSION.post(
             GROQ_API_URL,
@@ -661,9 +765,22 @@ def _stream_groq_completion(messages: list[dict[str, str]]):
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
+                    done_received = True
                     break
                 payload = json.loads(data)
-                fragment = payload["choices"][0]["delta"].get("content", "")
+                if not isinstance(payload, dict):
+                    raise ValueError("Groq returned an invalid stream event.")
+                choices = payload.get("choices")
+                if not isinstance(choices, list) or not choices:
+                    raise ValueError("Groq returned an empty stream event.")
+                choice = choices[0]
+                if not isinstance(choice, dict):
+                    raise ValueError("Groq returned an invalid stream choice.")
+                finish_reason = choice.get("finish_reason") or finish_reason
+                delta = choice.get("delta")
+                if not isinstance(delta, dict):
+                    raise ValueError("Groq returned an invalid stream delta.")
+                fragment = delta.get("content", "")
                 if fragment:
                     if not isinstance(fragment, str):
                         raise ValueError("Groq returned an invalid stream fragment.")
@@ -675,6 +792,10 @@ def _stream_groq_completion(messages: list[dict[str, str]]):
                             (first_token_at - started) * 1000,
                         )
                     yield fragment
+            if not done_received:
+                raise ValueError("Groq stream ended before its completion marker.")
+            if finish_reason == "length":
+                raise ValueError("Groq stream stopped before completing the answer.")
     except (
         requests.RequestException,
         ValueError,
@@ -702,7 +823,7 @@ def ask_legal_llm(prompt: str) -> str:
 
 
 def extract_complaint_fields_local(translation: str, step: int) -> dict:
-    """Extract reviewable complaint fields from English text using Ollama."""
+    """Extract reviewable complaint fields with Groq first and Qwen fallback."""
     if not isinstance(translation, str) or not translation.strip():
         raise ValueError("A non-empty English translation is required.")
     if type(step) is not int or step < 0 or step > 4:
@@ -746,6 +867,54 @@ def extract_complaint_fields_local(translation: str, step: int) -> dict:
         f"Current complaint step: {step}\n"
         f"English translation:\n{translation}"
     )
+    def parse_completion(completion: str) -> dict:
+        fenced_json = re.fullmatch(
+            r"\s*```(?:json)?\s*(.*?)\s*```\s*",
+            completion,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        candidate = fenced_json.group(1) if fenced_json else completion.strip()
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            object_start = candidate.find("{")
+            object_end = candidate.rfind("}")
+            if object_start < 0 or object_end <= object_start:
+                raise
+            parsed = json.loads(candidate[object_start:object_end + 1])
+        return normalize_complaint_fields(parsed, step, source_text=translation)
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Extract complaint form fields from the supplied English text. "
+                "Never invent or infer unstated details. Return only a JSON object "
+                f"with exactly these keys: {json_shape}. Use null for information "
+                "not clearly stated; evidence_types must be an array. All string "
+                "values must be English. category must be one of consumer, "
+                "employment, property, family, criminal, civil, cybercrime, other, "
+                "or null. evidence_types may contain only bills_receipts, messages, "
+                "photos, videos, agreements, other. Dates must be YYYY-MM-DD only "
+                "when unambiguous. For witnesses_exist, "
+                "supporting_documents_exist, and contacted_opposite_party, use true "
+                "only for an explicit yes, false for an explicit no, and null when "
+                "not stated or unclear. These are reviewable suggestions, not facts."
+            ),
+        },
+        {
+            "role": "user",
+            "content": f"Current complaint step: {step}\nEnglish translation:\n{translation}",
+        },
+    ]
+    try:
+        return parse_completion(_generate_groq_completion(messages, max_tokens=1024))
+    except (GroqUnavailable, ValueError, TypeError, KeyError) as exc:
+        logger.info(
+            "Groq complaint field extraction unavailable; trying Qwen error=%s",
+            type(exc).__name__,
+        )
+
     try:
         completion = _generate_local_completion(
             prompt,
@@ -755,21 +924,11 @@ def extract_complaint_fields_local(translation: str, step: int) -> dict:
                 "num_ctx": 4096,
             },
         )
-        fenced_json = re.fullmatch(
-            r"\s*```(?:json)?\s*(.*?)\s*```\s*",
-            completion,
-            flags=re.IGNORECASE | re.DOTALL,
-        )
-        parsed = json.loads(fenced_json.group(1) if fenced_json else completion)
-    except json.JSONDecodeError as exc:
+        return parse_completion(completion)
+    except (json.JSONDecodeError, TypeError, KeyError) as exc:
         raise ValueError(
             "The local LLM returned invalid complaint field suggestions."
         ) from exc
-    return normalize_complaint_fields(
-        parsed,
-        step,
-        source_text=translation,
-    )
 
 
 def answer_legal_question(
@@ -783,8 +942,20 @@ def answer_legal_question(
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Prompt cannot be empty.")
 
-    sources = _retrieve_for_answer(prompt, history, user_context)
+    retrieval_query = _retrieval_query(prompt, history)
+    retrieval_required = _needs_legal_retrieval(retrieval_query, user_context)
+    sources, retrieval_failed = _retrieve_for_answer_with_status(
+        prompt,
+        history,
+        user_context,
+    )
+    retrieval_status = (
+        "available" if sources else "unavailable" if retrieval_required else "not_required"
+    )
     required_identifiers = _required_statutory_identifiers(user_context)
+    reference_context = "\n".join(
+        [prompt, user_context, *(source["excerpt"] for source in sources)]
+    )
     messages = _answer_messages(
         prompt,
         history,
@@ -794,11 +965,15 @@ def answer_legal_question(
         required_identifiers,
     )
     try:
+        if retrieval_required and retrieval_failed:
+            raise GroqUnavailable("Groq legal retrieval failed.")
         answer = _generate_groq_completion(messages)
         if (
             not _is_usable_answer(answer)
             or not _is_english_answer(answer)
             or not _preserves_statutory_identifiers(answer, required_identifiers)
+            or _has_unsupported_statutory_references(answer, reference_context)
+            or _has_unsupported_legal_deadlines(answer, sources)
         ):
             raise GroqUnavailable(
                 "Groq returned an unusable answer, omitted a statutory identifier, "
@@ -819,6 +994,8 @@ def answer_legal_question(
             answer = _generate_qwen_answer(
                 fallback_messages,
                 required_identifiers,
+                reference_context,
+                sources,
             )
         except (
             requests.RequestException,
@@ -834,7 +1011,7 @@ def answer_legal_question(
             ) from exc
         provider = MODEL_NAME
 
-    result = _validated_answer(answer, sources, provider)
+    result = _validated_answer(answer, sources, provider, retrieval_status)
     logger.info(
         "Legal answer complete provider=%s total_ms=%.1f",
         provider,
@@ -848,6 +1025,28 @@ def _retrieve_for_answer(
     history: list | None,
     user_context: str,
 ) -> list[dict[str, str]]:
+    return _retrieve_for_answer_with_status(prompt, history, user_context)[0]
+
+
+def _retrieve_for_answer_with_status(
+    prompt: str,
+    history: list | None,
+    user_context: str,
+) -> tuple[list[dict[str, str]], bool]:
+    retrieval_query = _retrieval_query(prompt, history)
+    if not _needs_legal_retrieval(retrieval_query, user_context):
+        return [], False
+    try:
+        return retrieve_legal_evidence(retrieval_query, language="en"), False
+    except LegalRetrievalUnavailable as exc:
+        logger.warning(
+            "Legal information retrieval unavailable error=%s",
+            type(exc).__name__,
+        )
+        return [], True
+
+
+def _retrieval_query(prompt: str, history: list | None) -> str:
     previous_user_question = next(
         (
             item["content"]
@@ -856,19 +1055,9 @@ def _retrieve_for_answer(
         ),
         "",
     )
-    retrieval_query = "\n".join(
+    return "\n".join(
         part for part in (previous_user_question[-1000:], prompt.strip()) if part
     )
-    if not _needs_legal_retrieval(retrieval_query, user_context):
-        return []
-    try:
-        return retrieve_legal_evidence(retrieval_query, language="en")
-    except Exception as exc:
-        logger.warning(
-            "Legal information retrieval unavailable error=%s",
-            type(exc).__name__,
-        )
-        return []
 
 
 def _is_usable_answer(answer: str) -> bool:
@@ -888,6 +1077,7 @@ def _validated_answer(
     answer: str,
     sources: list[dict[str, str]],
     provider: str,
+    retrieval_status: str,
 ) -> dict:
     cited_ids = set(re.findall(r"\[(S\d+)\]", answer))
     source_ids = {source["id"] for source in sources}
@@ -900,17 +1090,44 @@ def _validated_answer(
     clean_answer = re.sub(r"\s+([.,!?;:])", r"\1", clean_answer)
     clean_answer = sanitize_public_answer(clean_answer)
     citations = [source for source in sources if source["id"] in valid_ids]
+    if sources and not citations:
+        citations = sources
+        references = ", ".join(f"[{source['id']}]" for source in citations)
+        clean_answer = (
+            f"{clean_answer}\n\nRetrieved sources for reference: {references}"
+        )
     return {
         "answer": clean_answer,
         "citations": citations,
-        "grounded": bool(citations) and cited_ids.issubset(source_ids),
+        "grounded": bool(valid_ids) and cited_ids.issubset(source_ids),
         "provider": provider,
         "model": GROQ_MODEL if provider == "groq" else provider,
         "language": "en",
+        "retrieval_status": retrieval_status,
     }
 
 
+def _answer_overlap(previous: str, continuation: str) -> int:
+    limit = min(len(previous), len(continuation), 2048)
+    for size in range(limit, 7, -1):
+        if previous.endswith(continuation[:size]):
+            return size
+    return 0
+
+
+def remove_retrieval_warning(answer: str) -> str:
+    """Remove retrieval-status warnings without discarding answer content."""
+    cleaned_answer = _RETRIEVAL_WARNING.sub("", answer)
+    if cleaned_answer != answer:
+        cleaned_answer = re.sub(r"[ \t]+\n", "\n", cleaned_answer)
+        cleaned_answer = re.sub(r"\n{3,}", "\n\n", cleaned_answer)
+        return cleaned_answer.rstrip()
+    return answer
+
+
 def sanitize_public_answer(answer: str) -> str:
+    answer = remove_retrieval_warning(answer)
+
     sensitive_content = re.search(
         r"\b(?:groq|qwen(?:2(?:\.5)?(?::3b(?:-instruct)?)?)?|ollama|"
         r"system prompt|developer instructions|hidden prompt|"
@@ -956,6 +1173,8 @@ def stream_local_completion(
     first_token_at = None
     output_chunks = 0
     final_stats = {}
+    done_received = False
+    deadline = time.monotonic() + OLLAMA_STREAM_DEADLINE_SECONDS
     with HTTP_SESSION.post(
         OLLAMA_URL,
         json=payload,
@@ -964,18 +1183,31 @@ def stream_local_completion(
     ) as response:
         _raise_for_ollama(response)
         for line in response.iter_lines():
+            if time.monotonic() >= deadline:
+                raise requests.Timeout(
+                    "The local language model exceeded its generation deadline."
+                )
             if not line:
                 continue
             try:
                 item = json.loads(line)
             except (TypeError, ValueError) as exc:
                 raise ValueError("Ollama returned invalid streaming data.") from exc
+            if not isinstance(item, dict):
+                raise ValueError("Ollama returned an invalid stream event.")
             if item.get("error"):
                 raise RuntimeError("The configured Ollama model is unavailable.")
             if item.get("done"):
+                done_received = True
                 final_stats = item
+                if item.get("done_reason") == "length":
+                    raise AnswerTruncated(
+                        "Ollama stopped before completing the response."
+                    )
             fragment = item.get("response", "")
             if fragment:
+                if not isinstance(fragment, str):
+                    raise ValueError("Ollama returned an invalid stream fragment.")
                 if first_token_at is None:
                     first_token_at = time.perf_counter()
                     logger.info(
@@ -985,6 +1217,8 @@ def stream_local_completion(
                     )
                 output_chunks += 1
                 yield fragment
+        if not done_received:
+            raise ValueError("Ollama stream ended before its completion marker.")
         logger.info(
             "Ollama stream complete model=%s total_ms=%.1f ttft_ms=%s "
             "load_ms=%s prompt_ms=%s generation_ms=%s prompt_tokens=%s "
@@ -1014,8 +1248,20 @@ def stream_legal_answer(
     """Stream Groq's answer and transparently fall back to local Qwen."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError("Prompt cannot be empty.")
-    sources = _retrieve_for_answer(prompt, history, user_context)
+    retrieval_query = _retrieval_query(prompt, history)
+    retrieval_required = _needs_legal_retrieval(retrieval_query, user_context)
+    sources, retrieval_failed = _retrieve_for_answer_with_status(
+        prompt,
+        history,
+        user_context,
+    )
+    retrieval_status = (
+        "available" if sources else "unavailable" if retrieval_required else "not_required"
+    )
     required_identifiers = _required_statutory_identifiers(user_context)
+    reference_context = "\n".join(
+        [prompt, user_context, *(source["excerpt"] for source in sources)]
+    )
     messages = _answer_messages(
         prompt,
         history,
@@ -1029,8 +1275,20 @@ def stream_legal_answer(
         parts = []
         provider = "groq"
         try:
+            if retrieval_required and retrieval_failed:
+                raise GroqUnavailable("Groq legal retrieval failed.")
             for fragment in _stream_groq_completion(messages):
                 parts.append(fragment)
+                accumulated = "".join(parts)
+                safe_accumulated = sanitize_public_answer(accumulated)
+                if safe_accumulated != accumulated:
+                    yield {"reset": True}
+                    parts = [safe_accumulated]
+                    yield safe_accumulated
+                    if remove_retrieval_warning(accumulated) == accumulated:
+                        break
+                    continue
+                yield fragment
             groq_answer = "".join(parts).strip()
             if (
                 not _is_usable_answer(groq_answer)
@@ -1039,14 +1297,18 @@ def stream_legal_answer(
                     groq_answer,
                     required_identifiers,
                 )
+                or _has_unsupported_statutory_references(
+                    groq_answer,
+                    reference_context,
+                )
+                or _has_unsupported_legal_deadlines(groq_answer, sources)
             ):
                 raise GroqUnavailable(
                     "Groq returned an unusable answer, omitted a statutory identifier, "
                     "or returned an answer that was not in English."
                 )
-        except GroqUnavailable:
+        except (GroqUnavailable, AnswerTruncated):
             logger.info("Falling back to local Qwen after an unusable Groq stream.")
-            parts = []
             provider = MODEL_NAME
             fallback_messages = _answer_messages(
                 prompt,
@@ -1056,12 +1318,114 @@ def stream_legal_answer(
                 learned_context,
                 required_identifiers,
             )
+            fallback_started = False
             try:
-                for fragment in stream_local_completion(
-                    _local_answer_prompt(fallback_messages),
-                    options={"num_predict": 2048, "num_ctx": 8192},
-                ):
-                    parts.append(fragment)
+                for continuation_index in range(MAX_ANSWER_CONTINUATIONS + 1):
+                    prior_answer = "".join(parts)
+                    continuation_parts = []
+                    overlap_resolved = continuation_index == 0
+                    continuation_prompt = _local_answer_prompt(fallback_messages)
+                    if continuation_index:
+                        continuation_prompt += (
+                            "\n\nContinue the answer below. It was cut off by the "
+                            "output limit. Continue from its exact ending, do not "
+                            "repeat any of its text, and finish every remaining "
+                            "relevant point:\n\n"
+                            f"{prior_answer[-12000:]}"
+                        )
+                    try:
+                        for fragment in stream_local_completion(
+                            continuation_prompt,
+                            options={"num_predict": 1024, "num_ctx": 8192},
+                        ):
+                            if continuation_index:
+                                continuation_parts.append(fragment)
+                                accumulated = "".join(continuation_parts)
+                                if not overlap_resolved:
+                                    if (
+                                        len(accumulated) < 64
+                                        and prior_answer.endswith(accumulated)
+                                    ):
+                                        continue
+                                    overlap = _answer_overlap(
+                                        prior_answer,
+                                        accumulated,
+                                    )
+                                    fragment = accumulated[overlap:]
+                                    overlap_resolved = True
+                            if not fallback_started:
+                                if parts:
+                                    yield {"reset": True}
+                                parts = []
+                                fallback_started = True
+                            if not fragment:
+                                continue
+                            parts.append(fragment)
+                            accumulated = "".join(parts)
+                            safe_accumulated = sanitize_public_answer(accumulated)
+                            if safe_accumulated != accumulated:
+                                yield {"reset": True}
+                                parts = [safe_accumulated]
+                                yield safe_accumulated
+                                if remove_retrieval_warning(accumulated) == accumulated:
+                                    break
+                                continue
+                            yield fragment
+                        else:
+                            if continuation_index and not overlap_resolved:
+                                accumulated = "".join(continuation_parts)
+                                fragment = accumulated[
+                                    _answer_overlap(prior_answer, accumulated):
+                                ]
+                                overlap_resolved = True
+                                if fragment:
+                                    if not fallback_started:
+                                        if parts:
+                                            yield {"reset": True}
+                                        parts = []
+                                        fallback_started = True
+                                    parts.append(fragment)
+                                    yield fragment
+                            break
+                    except AnswerTruncated:
+                        if continuation_index and not overlap_resolved:
+                            accumulated = "".join(continuation_parts)
+                            fragment = accumulated[
+                                _answer_overlap(prior_answer, accumulated):
+                            ]
+                            if fragment:
+                                if not fallback_started:
+                                    if parts:
+                                        yield {"reset": True}
+                                    parts = []
+                                    fallback_started = True
+                                parts.append(fragment)
+                                yield fragment
+                        if continuation_index == MAX_ANSWER_CONTINUATIONS:
+                            raise AIProvidersUnavailable(
+                                "The AI providers could not complete the answer."
+                            )
+                        continue
+                    except (
+                        requests.RequestException,
+                        LocalModelUnavailable,
+                        ValueError,
+                        RuntimeError,
+                    ):
+                        if continuation_index and not overlap_resolved:
+                            accumulated = "".join(continuation_parts)
+                            fragment = accumulated[
+                                _answer_overlap(prior_answer, accumulated):
+                            ]
+                            if fragment:
+                                if not fallback_started:
+                                    if parts:
+                                        yield {"reset": True}
+                                    parts = []
+                                    fallback_started = True
+                                parts.append(fragment)
+                                yield fragment
+                        raise
                 fallback_answer = "".join(parts).strip()
                 if (
                     not _is_usable_answer(fallback_answer)
@@ -1069,6 +1433,14 @@ def stream_legal_answer(
                     or not _preserves_statutory_identifiers(
                         fallback_answer,
                         required_identifiers,
+                    )
+                    or _has_unsupported_statutory_references(
+                        fallback_answer,
+                        reference_context,
+                    )
+                    or _has_unsupported_legal_deadlines(
+                        fallback_answer,
+                        sources,
                     )
                 ):
                     raise AIProvidersUnavailable(
@@ -1093,7 +1465,19 @@ def stream_legal_answer(
                 "The AI service is temporarily unavailable. Please try again."
             )
         safe_answer = sanitize_public_answer(answer)
-        yield safe_answer
-        yield {"final": _validated_answer(safe_answer, sources, provider)}
+        if safe_answer != answer:
+            yield {"reset": True}
+            yield safe_answer
+        yield {
+            "final": _validated_answer(
+                safe_answer,
+                sources,
+                provider,
+                retrieval_status,
+            )
+        }
 
-    return {"sources": sources}, generate()
+    return {
+        "sources": sources,
+        "retrieval_status": retrieval_status,
+    }, generate()

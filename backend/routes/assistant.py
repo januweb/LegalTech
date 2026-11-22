@@ -78,15 +78,41 @@ def persist_assistant_turn(
         existing_message_ids.add(actual_user_msg_id)
 
     actual_asst_msg_id = assistant_msg_id or f"assistant-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
+    is_error = bool(answer_payload.get("error", False))
+    error_message = (
+        sanitize_public_answer(str(answer_payload.get("error_message", "")))
+        if is_error
+        else ""
+    )
+    assistant_content = sanitize_public_answer(
+        answer_payload.get("answer", "").strip()
+    )
+
     if actual_asst_msg_id not in existing_message_ids:
         new_messages.append({
             "id": actual_asst_msg_id,
             "role": "assistant",
-            "content": answer_payload.get("answer", "").strip(),
+            "content": assistant_content,
             "citations": answer_payload.get("citations", []),
             "grounded": answer_payload.get("grounded", False),
+            "error": is_error,
+            "error_message": error_message,
             "created_at": now_iso,
         })
+    else:
+        database.assistant_conversations.update_one(
+            {"id": cid, "user_id": user_id_int, "messages.id": actual_asst_msg_id},
+            {
+                "$set": {
+                    "messages.$.content": assistant_content,
+                    "messages.$.citations": answer_payload.get("citations", []),
+                    "messages.$.grounded": answer_payload.get("grounded", False),
+                    "messages.$.error": is_error,
+                    "messages.$.error_message": error_message,
+                    "updated_at": now_iso,
+                }
+            },
+        )
 
     update_fields = {"updated_at": now_iso}
     if conv.get("title") in {"New Discussion", "New Conversation"} and prompt.strip():
@@ -142,11 +168,12 @@ def list_conversations():
             if messages and isinstance(messages, list):
                 last_msg = messages[-1]
                 if isinstance(last_msg, dict):
-                    last_message = last_msg.get("content", "")[:120]
+                    last_message = last_msg.get("content", "")
                     if last_msg.get("role") == "assistant":
                         last_message = sanitize_public_answer(
                             last_message,
                         )
+                    last_message = last_message[:120]
 
             conversations.append({
                 "id": item.get("id"),
@@ -224,6 +251,8 @@ def get_conversation(conversation_id: str):
                 key: (
                     sanitize_public_answer(value)
                     if key == "content" and message.get("role") == "assistant"
+                    else ""
+                    if key == "error_message" and isinstance(value, str)
                     else value
                 )
                 for key, value in message.items()
@@ -271,7 +300,18 @@ def add_message(conversation_id: str):
 
     role = data.get("role")
     content = data.get("content")
-    if role not in {"user", "assistant"} or not isinstance(content, str) or not content.strip():
+    is_error = bool(data.get("error", False))
+    error_message = (
+        sanitize_public_answer(str(data.get("error_message", "")))
+        if is_error
+        else ""
+    )
+
+    if role not in {"user", "assistant"}:
+        return jsonify({"status": "error", "message": "A valid role is required."}), 400
+    if role == "user" and (not isinstance(content, str) or not content.strip()):
+        return jsonify({"status": "error", "message": "A valid role and content are required."}), 400
+    if role == "assistant" and not is_error and (not isinstance(content, str) or not content.strip()):
         return jsonify({"status": "error", "message": "A valid role and content are required."}), 400
 
     try:
@@ -284,17 +324,38 @@ def add_message(conversation_id: str):
 
         msg_id = data.get("id") or f"{role}-{int(time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
         now_iso = datetime.now(timezone.utc).isoformat()
+        clean_content = (content or "").strip()
+        if role == "assistant":
+            clean_content = sanitize_public_answer(clean_content)
 
         # Deduplication check
         existing_ids = {m.get("id") for m in conv.get("messages", []) if isinstance(m, dict)}
         if msg_id in existing_ids:
-            return jsonify({"status": "success", "message": "Message already saved.", "id": msg_id}), 200
+            existing_msg = next((m for m in conv.get("messages", []) if isinstance(m, dict) and m.get("id") == msg_id), {})
+            if existing_msg.get("content") == clean_content and bool(existing_msg.get("error", False)) == is_error:
+                return jsonify({"status": "success", "message": "Message already saved.", "id": msg_id}), 200
+
+            database.assistant_conversations.update_one(
+                {"id": conversation_id, "user_id": g.user_id, "messages.id": msg_id},
+                {
+                    "$set": {
+                        "messages.$.content": clean_content,
+                        "messages.$.citations": data.get("citations", []),
+                        "messages.$.error": is_error,
+                        "messages.$.error_message": error_message,
+                        "updated_at": now_iso,
+                    }
+                },
+            )
+            return jsonify({"status": "success", "message": "Message updated.", "id": msg_id}), 200
 
         msg_doc = {
             "id": msg_id,
             "role": role,
-            "content": content.strip(),
+            "content": clean_content,
             "citations": data.get("citations", []),
+            "error": is_error,
+            "error_message": error_message,
             "created_at": now_iso,
         }
 

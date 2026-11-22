@@ -241,7 +241,7 @@ class AssistantApiTests(unittest.TestCase):
             patch(
                 "app.stream_legal_answer",
                 return_value=(
-                    {"sources": sources},
+                    {"sources": sources, "retrieval_status": "available"},
                     iter(["Groq streamed answer.", {"final": final}]),
                 ),
             ) as stream_answer,
@@ -266,6 +266,7 @@ class AssistantApiTests(unittest.TestCase):
         self.assertIn('"language": "en"', body)
         self.assertIn("event: sources", body)
         self.assertIn('"title": "Consumer law"', body)
+        self.assertIn('"retrieval_status": "available"', body)
         self.assertNotIn("groq", body.lower())
         self.assertNotIn("provider", body.lower())
         self.assertEqual(len(stream_answer.call_args.args), 4)
@@ -311,10 +312,8 @@ class AssistantApiTests(unittest.TestCase):
 
         body = response.get_data(as_text=True)
         self.assertEqual(response.status_code, 200)
-        self.assertIn(
-            '"text": "A contract is an agreement that creates obligations."',
-            body,
-        )
+        self.assertIn('"text": "A contract is an agreement "', body)
+        self.assertIn('"text": "that creates obligations."', body)
         self.assertIn('"grounded": false', body)
         self.assertNotIn("provider", body.lower())
         self.assertNotIn("qwen", body.lower())
@@ -323,7 +322,125 @@ class AssistantApiTests(unittest.TestCase):
         self.assertEqual(cache_write.call_count, 2)
         cache_keys = [call.args[0] for call in cache_write.call_args_list]
         self.assertTrue(any(key.startswith("legaltech:semantic:embedding:") for key in cache_keys))
-        self.assertTrue(any(key.startswith("legaltech:assistant:v11:") for key in cache_keys))
+        self.assertTrue(any(key.startswith("legaltech:assistant:v13:") for key in cache_keys))
+
+    def test_assistant_stream_suppresses_retrieval_warning_without_losing_answer(self):
+        token = jwt.encode(
+            {"sub": "17", "role": "customer", "exp": 4_000_000_000},
+            self.secret,
+            algorithm="HS256",
+        )
+        warning = (
+            "Current legal sources could not be retrieved; citations may be incomplete."
+        )
+        final = {
+            "answer": f"A useful answer.\n\n{warning}",
+            "citations": [],
+            "grounded": False,
+        }
+        with (
+            patch("app.redis_client.get", return_value=None),
+            patch("app.redis_client.set"),
+            patch(
+                "app.stream_legal_answer",
+                return_value=(
+                    {"sources": [], "retrieval_status": "unavailable"},
+                    iter([f"A useful answer.\n\n{warning}", {"final": final}]),
+                ),
+            ),
+            patch.dict(os.environ, {"JWT_SECRET": self.secret}),
+        ):
+            response = self.backend_app.test_client().post(
+                "/api/llm/ask/stream",
+                json={"prompt": "What legal options are available?"},
+                headers={"Authorization": "Bearer " + str(token)},
+                buffered=True,
+            )
+
+        body = response.get_data(as_text=True)
+        self.assertIn("A useful answer.", body)
+        self.assertNotIn(warning, body)
+        self.assertIn("event: done", body)
+
+    def test_saved_conversation_hides_legacy_retrieval_warning(self):
+        token = jwt.encode(
+            {"sub": "17", "role": "customer", "exp": 4_000_000_000},
+            self.secret,
+            algorithm="HS256",
+        )
+        conversation = {
+            "id": "conv-legacy",
+            "user_id": 17,
+            "messages": [{
+                "id": "assistant-legacy",
+                "role": "assistant",
+                "content": (
+                    "A useful answer.\n\n"
+                    "Current legal sources could not be retrieved; citations may be incomplete."
+                ),
+                "error_message": "",
+            }],
+        }
+        with (
+            patch(
+                "app.mongo_db.assistant_conversations.find_one",
+                return_value=conversation,
+            ),
+            patch.dict(os.environ, {"JWT_SECRET": self.secret}),
+        ):
+            response = self.backend_app.test_client().get(
+                "/api/assistant/conversations/conv-legacy",
+                headers={"Authorization": "Bearer " + str(token)},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        message = response.json["conversation"]["messages"][0]
+        self.assertEqual(message["content"], "A useful answer.")
+        self.assertNotIn("retrieved", message["content"].lower())
+
+    def test_stream_failure_keeps_partial_answer_and_persists_retryable_error(self):
+        from llm_service import AIProvidersUnavailable
+
+        token = jwt.encode(
+            {"sub": "17", "role": "customer", "exp": 4_000_000_000},
+            self.secret,
+            algorithm="HS256",
+        )
+
+        def partial_answer(*_args):
+            yield "The available facts suggest a possible remedy."
+            raise AIProvidersUnavailable("Provider failure")
+
+        with (
+            patch("app.redis_client.get", return_value=None),
+            patch("app.stream_legal_answer", side_effect=lambda *args: (
+                {"sources": []},
+                partial_answer(),
+            )),
+            patch("app.persist_assistant_turn") as persist,
+            patch.dict(os.environ, {"JWT_SECRET": self.secret}),
+        ):
+            response = self.backend_app.test_client().post(
+                "/api/llm/ask/stream",
+                json={
+                    "prompt": "What remedy is available?",
+                    "conversation_id": "conv-partial",
+                    "assistant_message_id": "assistant-partial",
+                },
+                headers={"Authorization": "Bearer " + str(token)},
+                buffered=True,
+            )
+
+        body = response.get_data(as_text=True)
+        self.assertIn('"text": "The available facts suggest a possible remedy."', body)
+        self.assertNotIn("event: reset", body)
+        self.assertIn('"retryable": true', body)
+        persisted_error = persist.call_args.args[4]
+        self.assertEqual(
+            persisted_error["answer"],
+            "The available facts suggest a possible remedy.",
+        )
+        self.assertTrue(persisted_error["error"])
 
     def test_stream_route_resets_partial_groq_output_before_qwen_fallback(self):
         token = jwt.encode(
@@ -450,6 +567,45 @@ class AssistantApiTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 200, f"Route {route} failed")
                 self.assertEqual(response.json["answer"], "Assistant alias response.")
+
+
+    def test_assistant_persists_error_on_service_failure(self):
+        from llm_service import AIProvidersUnavailable
+        token = jwt.encode(
+            {"sub": "17", "role": "customer", "exp": 4_000_000_000},
+            self.secret,
+            algorithm="HS256",
+        )
+        with (
+            patch("app.redis_client.get", return_value=None),
+            patch("app.answer_legal_question", side_effect=AIProvidersUnavailable("AI Gateway Connection Timeout")),
+            patch("app.persist_assistant_turn") as mock_persist,
+            patch.dict(os.environ, {"JWT_SECRET": self.secret}),
+        ):
+            response = self.backend_app.test_client().post(
+                "/api/assistant/ask",
+                json={
+                    "prompt": "What are the remedies for unfair trade practice?",
+                    "conversation_id": "conv-test-123",
+                    "user_message_id": "user-msg-1",
+                    "assistant_message_id": "asst-msg-1",
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json.get("code"), "generation_failed")
+            self.assertNotIn("error", response.json)
+            self.assertTrue(response.json.get("retryable", False))
+            mock_persist.assert_called_once()
+            call_args = mock_persist.call_args.args
+            call_kwargs = mock_persist.call_args.kwargs
+            self.assertEqual(call_args[1], 17)
+            self.assertEqual(call_args[2], "conv-test-123")
+            self.assertEqual(call_args[3], "What are the remedies for unfair trade practice?")
+            self.assertTrue(call_args[4]["error"])
+            self.assertEqual(call_args[4]["error_message"], "")
+            self.assertEqual(call_kwargs["user_msg_id"], "user-msg-1")
+            self.assertEqual(call_kwargs["assistant_msg_id"], "asst-msg-1")
 
 
 if __name__ == "__main__":

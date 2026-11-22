@@ -110,8 +110,8 @@ export function apiGetBlob(path) {
   return apiRequest(path, { responseType: "blob" });
 }
 
-export function apiPost(path, body) {
-  return apiRequest(path, { method: "POST", body });
+export function apiPost(path, body, options = {}) {
+  return apiRequest(path, { ...options, method: "POST", body });
 }
 
 export function apiPut(path, body) {

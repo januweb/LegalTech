@@ -6,7 +6,16 @@ import re
 import time
 from uuid import uuid4
 
-from flask import Blueprint, current_app, g, jsonify, request, send_file
+from flask import (
+    Blueprint,
+    Response,
+    current_app,
+    g,
+    jsonify,
+    request,
+    send_file,
+    stream_with_context,
+)
 from pymongo import ReturnDocument
 from pymongo.errors import PyMongoError
 from requests.exceptions import RequestException
@@ -17,11 +26,15 @@ from llm_service import (
     LocalModelUnavailable,
     answer_legal_question,
     extract_complaint_fields_local,
+    remove_retrieval_warning,
+    sanitize_public_answer,
+    stream_legal_answer,
 )
 from middleware.auth import token_required, role_required
 from nlp_service import extract_complaint
 from pdf_generator import DOCUMENTS_DIR, generate_dossier
 from routes.learning import learning_context_for_user, store_research_instance
+from routes.notifications import create_notification
 from semantic_learning import analyze_text
 
 complaints_bp = Blueprint("complaints", __name__)
@@ -222,6 +235,13 @@ def _validate_final_complaint(fields, evidence):
     return None
 
 
+def _completed_legal_review(review):
+    if not isinstance(review, dict) or review.get("legal_ai_status") != "available":
+        return False
+    answer = review.get("legal_review") or review.get("summary_and_findings")
+    return isinstance(answer, str) and bool(answer.strip())
+
+
 def next_id(collection_name):
     db = current_app.extensions["mongo_db"]
     counter = db.counters.find_one_and_update(
@@ -395,6 +415,14 @@ def get_complaint_draft(draft_id):
         draft = _owned_draft(database, draft_id)
         if draft is None:
             return jsonify(status="error", error="Draft not found."), 404
+        legal_review = draft.get("legal_review")
+        if isinstance(legal_review, dict):
+            legal_review = dict(legal_review)
+            legal_review.pop("legal_ai_error", None)
+            legal_review.pop("ai_extraction_error", None)
+            for key in ("legal_review", "summary_and_findings"):
+                if isinstance(legal_review.get(key), str):
+                    legal_review[key] = sanitize_public_answer(legal_review[key])
         return jsonify(
             status="success",
             draft_id=draft_id,
@@ -405,7 +433,7 @@ def get_complaint_draft(draft_id):
                     {key: value for key, value in item.items() if key != "file_path"}
                     for item in draft.get("evidence", [])
                 ],
-                "legal_review": draft.get("legal_review"),
+                "legal_review": legal_review,
                 "pdf": {
                     key: value for key, value in (draft.get("pdf") or {}).items()
                     if key != "file_path"
@@ -625,6 +653,11 @@ def generate_complaint_draft_pdf(draft_id):
         )
         if final_error:
             return jsonify(status="error", error=final_error), 400
+        if not _completed_legal_review(draft.get("legal_review")):
+            return jsonify(
+                status="error",
+                error="Complete the legal review before generating the PDF.",
+            ), 400
         applicant = database.users.find_one(
             {"id": g.user_id},
             {"_id": False},
@@ -758,6 +791,11 @@ def create_complaint():
             )
             if final_error:
                 return jsonify(status="error", error=final_error), 400
+            if not _completed_legal_review(draft.get("legal_review")):
+                return jsonify(
+                    status="error",
+                    error="Complete the legal review before submitting.",
+                ), 400
             if any(
                 draft.get("data", {}).get(key) != value
                 for key, value in fields.items()
@@ -867,6 +905,7 @@ def create_complaint():
         return jsonify(status="error", error="Could not register the complaint."), 500
 
 
+@complaints_bp.post("/api/complaints/analyze/stream")
 @complaints_bp.post("/api/complaints/analyze")
 @role_required("customer")
 def analyze_complaint():
@@ -877,6 +916,8 @@ def analyze_complaint():
         return error_response
 
     try:
+        streaming = request.path.endswith("/analyze/stream")
+        legal_stream = None
         nlp_data = extract_complaint(fields["description"])
         try:
             ai_extraction = extract_complaint_fields_local(
@@ -885,13 +926,9 @@ def analyze_complaint():
             )
             ai_extraction_status = "available"
         except (RequestException, ValueError, LocalModelUnavailable):
-            current_app.logger.exception("Local complaint field extraction failed.")
+            current_app.logger.exception("Complaint field extraction failed.")
             ai_extraction = None
             ai_extraction_status = "unavailable"
-            ai_extraction_error = (
-                "English field suggestions are temporarily unavailable. "
-                "Please retry or enter the details manually."
-            )
 
         query = build_legal_review_query(fields, nlp_data)
         database = current_app.extensions["mongo_db"]
@@ -905,21 +942,42 @@ def analyze_complaint():
             query_analysis,
         )
         try:
-            legal_answer = answer_legal_question(
-                query,
-                learned_context=learned_context,
+            if streaming:
+                stream_initial, stream_fragments = stream_legal_answer(
+                    query,
+                    learned_context=learned_context,
+                )
+                legal_stream = (stream_initial, stream_fragments)
+                review = ""
+                legal_citations = stream_initial.get("sources", [])
+                retrieval_status = stream_initial.get(
+                    "retrieval_status",
+                    "available" if legal_citations else "unavailable",
+                )
+            else:
+                legal_answer = answer_legal_question(
+                    query,
+                    learned_context=learned_context,
+                )
+                store_research_instance(
+                    database,
+                    g.user_id,
+                    g.user_role,
+                    query,
+                    legal_answer,
+                )
+                review = sanitize_public_answer(legal_answer["answer"]) or None
+                legal_citations = legal_answer.get("citations", [])
+                retrieval_status = legal_answer.get(
+                    "retrieval_status",
+                    "available" if legal_citations else "unavailable",
+                )
+            legal_retrieval_status = retrieval_status
+            legal_ai_status = (
+                "generating"
+                if legal_stream is not None
+                else "available" if review else "unavailable"
             )
-            store_research_instance(
-                database,
-                g.user_id,
-                g.user_role,
-                query,
-                legal_answer,
-            )
-            review = legal_answer["answer"] or None
-            legal_citations = legal_answer.get("citations", [])
-            legal_ai_status = "available" if review else "unavailable"
-            legal_ai_error = None
         except (
             RequestException,
             ValueError,
@@ -931,23 +989,20 @@ def analyze_complaint():
             )
             review = None
             legal_citations = []
+            legal_retrieval_status = "unavailable"
             legal_ai_status = "unavailable"
-            legal_ai_error = "Legal review is temporarily unavailable. Please try again."
 
         analysis = {
             "summary_and_findings": review,
             "legal_review": review,
             "legal_ai_status": legal_ai_status,
-            "legal_ai_error": legal_ai_error,
+            "legal_retrieval_status": legal_retrieval_status,
             "legal_citations": legal_citations,
             "ai_extraction": ai_extraction,
             "ai_extraction_status": ai_extraction_status,
             "nlp_extraction": make_json_safe(nlp_data),
             "suggested_categories": nlp_data.get("possible_categories", []),
         }
-        if ai_extraction_status == "unavailable":
-            analysis["ai_extraction_error"] = ai_extraction_error
-
         draft_id = data.get("draft_id")
         if draft_id is not None:
             draft = _owned_draft(
@@ -956,6 +1011,139 @@ def analyze_complaint():
             )
             if draft is None:
                 return jsonify(status="error", error="Draft not found."), 404
+        if legal_stream is not None:
+            stream_initial, stream_fragments = legal_stream
+
+            def encode(event, payload):
+                return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+            @stream_with_context
+            def generate():
+                parts = []
+                visible_answer = ""
+                final_result = None
+                stream_blocked = False
+                yield encode("analysis", {
+                    "nlp_extraction": analysis["nlp_extraction"],
+                    "suggested_categories": analysis["suggested_categories"],
+                    "ai_extraction": analysis["ai_extraction"],
+                    "ai_extraction_status": analysis["ai_extraction_status"],
+                    "legal_ai_status": "generating",
+                    "legal_retrieval_status": analysis["legal_retrieval_status"],
+                })
+                yield encode("sources", {
+                    "citations": stream_initial.get("sources", []),
+                    "retrieval_status": analysis["legal_retrieval_status"],
+                })
+                try:
+                    for fragment in stream_fragments:
+                        if isinstance(fragment, dict) and "final" in fragment:
+                            final_result = fragment["final"]
+                            continue
+                        if isinstance(fragment, dict) and fragment.get("reset"):
+                            parts.clear()
+                            visible_answer = ""
+                            stream_blocked = False
+                            yield encode("reset", {"text": ""})
+                            continue
+                        if not isinstance(fragment, str):
+                            raise ValueError("The legal review stream returned invalid data.")
+                        if stream_blocked:
+                            continue
+                        candidate = "".join(parts) + fragment
+                        safe_candidate = sanitize_public_answer(candidate)
+                        if safe_candidate != candidate:
+                            yield encode("reset", {"text": ""})
+                            parts[:] = [safe_candidate]
+                            visible_answer = safe_candidate
+                            if safe_candidate:
+                                yield encode("delta", {"text": safe_candidate})
+                            if remove_retrieval_warning(candidate) == candidate:
+                                stream_blocked = True
+                            continue
+                        parts.append(fragment)
+                        visible_answer += fragment
+                        yield encode("delta", {"text": fragment})
+                    if not final_result:
+                        raise RuntimeError("The legal review returned no final answer.")
+                    final_result["answer"] = sanitize_public_answer(
+                        final_result.get("answer", "".join(parts))
+                    )
+                    if not final_result["answer"].strip():
+                        raise RuntimeError("The legal review returned no answer.")
+                    if final_result["answer"] != visible_answer:
+                        yield encode("reset", {"text": ""})
+                        yield encode("delta", {"text": final_result["answer"]})
+                    store_research_instance(
+                        database,
+                        g.user_id,
+                        g.user_role,
+                        query,
+                        final_result,
+                    )
+                    analysis.update({
+                        "summary_and_findings": final_result["answer"],
+                        "legal_review": final_result["answer"],
+                        "legal_ai_status": "available",
+                        "legal_retrieval_status": final_result.get(
+                            "retrieval_status",
+                            analysis["legal_retrieval_status"],
+                        ),
+                        "legal_citations": final_result.get("citations", []),
+                    })
+                    if draft_id is not None:
+                        database.complaint_drafts.update_one(
+                            {"draft_id": draft_id, "user_id": g.user_id},
+                            {"$set": {
+                                "legal_review": analysis,
+                                "updated_at": datetime.now(timezone.utc),
+                            }},
+                        )
+                    yield encode("complete", {"analysis": make_json_safe(analysis)})
+                    yield encode("done", {"status": "success"})
+                except (
+                    AIProvidersUnavailable,
+                    LocalModelUnavailable,
+                    PyMongoError,
+                    RequestException,
+                    RuntimeError,
+                    TypeError,
+                    ValueError,
+                ) as exc:
+                    current_app.logger.exception("Streamed complaint analysis failed.")
+                    analysis.update({
+                        "summary_and_findings": sanitize_public_answer(
+                            visible_answer
+                        ),
+                        "legal_review": sanitize_public_answer(visible_answer),
+                        "legal_ai_status": "failed",
+                        "legal_citations": stream_initial.get("sources", []),
+                    })
+                    if draft_id is not None:
+                        try:
+                            database.complaint_drafts.update_one(
+                                {
+                                    "draft_id": draft_id,
+                                    "user_id": g.user_id,
+                                },
+                                {"$set": {
+                                    "legal_review": analysis,
+                                    "updated_at": datetime.now(timezone.utc),
+                                }},
+                            )
+                        except PyMongoError:
+                            current_app.logger.exception(
+                                "Could not save the incomplete legal review."
+                            )
+                    yield encode("error", {"code": "review_incomplete"})
+
+            return Response(
+                generate(),
+                mimetype="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+
+        if draft_id is not None:
             current_app.extensions["mongo_db"].complaint_drafts.update_one(
                 {"draft_id": draft_id, "user_id": g.user_id},
                 {"$set": {
@@ -1042,11 +1230,18 @@ def list_complaints():
                     "extracted_data": 1,
                     "extraction_status": 1,
                     "assigned_lawyer_id": 1,
+                    "viewed_by_advocates": 1,
                     "created_at": 1,
                     "updated_at": 1,
                 },
             ).sort("created_at", -1)
         )
+        if role == "lawyer":
+            for complaint in complaints:
+                complaint["viewed_by_me"] = user_id in complaint.pop(
+                    "viewed_by_advocates",
+                    [],
+                )
 
         return jsonify(
             status="success",
@@ -1056,6 +1251,39 @@ def list_complaints():
     except PyMongoError:
         current_app.logger.exception("Could not list complaints")
         return jsonify(status="error", error="Could not retrieve complaints."), 500
+
+
+@complaints_bp.post("/api/complaints/<int:complaint_id>/view")
+@role_required("lawyer")
+def mark_complaint_request_viewed(complaint_id):
+    database = current_app.extensions["mongo_db"]
+    try:
+        result = database.complaints.update_one(
+            {
+                "id": complaint_id,
+                "status": {"$in": ["submitted", "under_review"]},
+                "$or": [
+                    {"assigned_lawyer_id": None},
+                    {"assigned_lawyer_id": {"$exists": False}},
+                ],
+            },
+            {"$addToSet": {"viewed_by_advocates": g.user_id}},
+        )
+        if not result.matched_count:
+            return jsonify(
+                status="error",
+                error="This incoming request is no longer available.",
+            ), 404
+        return jsonify(status="success", viewed=True), 200
+    except PyMongoError:
+        current_app.logger.exception(
+            "Could not mark incoming complaint %s as viewed.",
+            complaint_id,
+        )
+        return jsonify(
+            status="error",
+            error="Could not update the request view status.",
+        ), 500
 
 
 @complaints_bp.post("/api/complaints/<int:complaint_id>/accept")
@@ -1102,6 +1330,19 @@ def accept_complaint(complaint_id):
             "message": "Advocate accepted the complaint.",
             "created_at": now,
         })
+
+        lawyer = db.users.find_one({"id": lawyer_id}) or {}
+        lawyer_name = lawyer.get("display_name") or lawyer.get("full_name") or "An advocate"
+        create_notification(
+            database=db,
+            user_id=complaint.get("user_id"),
+            title="Case Matter Accepted",
+            message=f"Advocate {lawyer_name} has accepted your matter #{complaint_id}: '{complaint.get('title')}'. You can now consult directly via chat and calling.",
+            category="Case Assignment",
+            type_="case_accepted",
+            case_id=complaint_id,
+            link=f"/cases/{complaint_id}",
+        )
 
         complaint.pop("_id", None)
         return jsonify(

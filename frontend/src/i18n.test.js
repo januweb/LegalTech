@@ -44,13 +44,58 @@ test("all shipped interface catalogues contain a translation for every key", () 
   }
 });
 
+test("User and Advocate Portal occurrences have independent localized keys", () => {
+  const portalOccurrenceKeys = [
+    "customerRoleOption",
+    "advocateRoleOption",
+    "userSidebarTitle",
+    "advocateSidebarTitle",
+    "userSectionLabel",
+    "advocateSectionLabel",
+    "userHeaderBadge",
+    "advocateHeaderBadge",
+    "userWelcomeTitle",
+    "advocateWelcomeTitle",
+    "userDashboardHeading",
+    "advocateDashboardHeading",
+    "userDashboardNav",
+    "advocateDashboardNav",
+    "userAssistantNav",
+    "advocateAssistantNav",
+    "userFileComplaintNav",
+    "userMyCasesNav",
+    "userKnowledgeBaseNav",
+    "userDocumentsNav",
+    "advocateRequestsNav",
+    "advocateAssignedCasesNav",
+    "advocateCaseDossiersNav",
+    "userFileComplaintAction",
+    "userMyCasesAction",
+    "advocateRequestsAction",
+    "advocateAssignedCasesAction",
+    "advocateCaseDossiersAction",
+    "userComplaintWorkflowStep",
+    "userFileComplaintShortcutAction",
+    "advocateRequestsPageTitle",
+    "advocateCasesPageTitle",
+    "userCasesPageTitle",
+    "documentsPageEyebrow",
+    "documentsLoadingContext",
+  ];
+
+  for (const { code } of DISPLAY_LANGUAGES) {
+    for (const key of portalOccurrenceKeys) {
+      assert.ok(I18N_KEYS.includes(key), `${key} is registered`);
+      assert.notEqual(translate(code, key), key, `${code}.${key} is translated`);
+    }
+  }
+});
+
 test("Knowledge Base controls are localized in every supported language", () => {
   for (const { code } of DISPLAY_LANGUAGES) {
     for (const key of [
       "kbPageTitle",
       "kbPageDescription",
-      "kbTranslationWarning",
-      "kbTranslationUnverified",
       "kbRights",
       "kbProcedure",
       "kbQuestionPlaceholder",

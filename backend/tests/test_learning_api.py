@@ -372,11 +372,15 @@ class LearningApiTests(unittest.TestCase):
         )
 
         record = self.database.learning_records.update_one.call_args.args[1]["$setOnInsert"]
+        refresh = self.database.learning_records.update_one.call_args.args[1]["$set"]
         self.assertEqual(record["owner_user_id"], 23)
         self.assertEqual(record["visibility"], "private")
         self.assertEqual(record["source_type"], "legal_research")
         self.assertEqual(record["verification_status"], "pending")
-        self.assertIn("verify current law", record["freshness"])
+        self.assertIn("verify current law", refresh["freshness"])
+        self.assertFalse(set(record) & set(refresh))
+        self.assertIn("answer", refresh)
+        self.assertIn("embedding", refresh)
 
     def test_embedding_cache_accepts_valid_local_model_dimensions(self):
         vector = [0.25, 0.5, 0.75]

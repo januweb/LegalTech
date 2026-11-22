@@ -234,5 +234,33 @@ class KnowledgeApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
 
 
+    def test_knowledge_sources_endpoint(self):
+        for route in ("/api/knowledge/sources", "/api/knowledge-base/sources"):
+            with self.subTest(route=route):
+                response = self.client.get(route)
+                self.assertEqual(response.status_code, 200)
+                data = response.get_json()
+                self.assertEqual(data["status"], "success")
+                self.assertGreater(data["total_sources"], 20)
+                self.assertIn("sources", data)
+                self.assertIn("last_verified_at", data)
+                self.assertEqual(data["jurisdiction"], "Republic of India")
+
+                first_source = data["sources"][0]
+                self.assertIn("title", first_source)
+                self.assertIn("url", first_source)
+                self.assertIn("reference", first_source)
+                self.assertIn("document_details", first_source)
+                self.assertIn("retrieval_date", first_source)
+                self.assertTrue(first_source["url"].startswith("http"))
+
+        # Test filtering by category
+        filtered_resp = self.client.get("/api/knowledge/sources?category=consumer")
+        self.assertEqual(filtered_resp.status_code, 200)
+        fdata = filtered_resp.get_json()
+        self.assertTrue(all(s["category_id"] == "consumer" for s in fdata["sources"]))
+        self.assertGreater(len(fdata["sources"]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

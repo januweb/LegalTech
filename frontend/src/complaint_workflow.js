@@ -54,14 +54,15 @@ export const COMPLAINT_COPY = {
     evidenceTypes: "Evidence types", supportingDocs: "Do supporting documents exist?",
     chooseFiles: "Choose evidence files", uploading: "Uploading…", fileHelp: "PDF, JPG, PNG, WEBP, MP4, WEBM or TXT. Up to 10 files total; 15 MB per file.",
     remove: "Remove", contacted: "Have you contacted the opposite party?", response: "What response did they give?",
-    review: "Legal review", reviewHelp: "Review the information, NLP facts and AI suggestions separately. AI output is not source-verified.",
+    review: "Legal review", reviewHelp: "Review the information, extracted facts and AI suggestions separately.",
     providedInfo: "Information you provided", retryReview: "Run / retry review", reviewing: "Reviewing…",
     generateSubmit: "Generate & submit", finalHelp: "Review your final complaint and supporting documents.",
     confirmation: "I reviewed the information above and confirm that it reflects what I intend to submit.",
     generatePdf: "Generate PDF preview", regeneratePdf: "Regenerate final PDF", generatingPdf: "Generating PDF…",
-    downloadPdf: "Download PDF", submit: "Submit complaint", submitting: "Submitting…", back: "Back", continue: "Continue",
+    downloadPdf: "Download PDF", submit: "Submit Complaint", submitting: "Submitting…", back: "Back", continue: "Continue",
     reviewFailure: "Legal review could not be completed.",
     reviewLoading: "Preparing AI suggestions and a legal-information summary...",
+    reviewTimeout: "Legal research is taking longer than expected. Retry the review.",
     witnessPlaceholder: "Names or relevant details you know",
     englishOnlyHelp: "Enter every form value in English.",
     englishOnlyError: "Enter form values in English.",
@@ -84,7 +85,7 @@ export const COMPLAINT_COPY = {
     evidenceTypes: "साक्ष्य के प्रकार", supportingDocs: "क्या सहायक दस्तावेज़ हैं?",
     chooseFiles: "साक्ष्य फ़ाइलें चुनें", uploading: "अपलोड हो रहा है…", fileHelp: "PDF, JPG, PNG, WEBP, MP4, WEBM या TXT। अधिकतम 10 फ़ाइलें; प्रत्येक 15 MB तक।",
     remove: "हटाएँ", contacted: "क्या आपने विपक्षी पक्ष से संपर्क किया?", response: "उन्होंने क्या जवाब दिया?",
-    review: "कानूनी समीक्षा", reviewHelp: "दर्ज जानकारी, NLP निष्कर्ष और AI सुझावों की अलग-अलग समीक्षा करें। AI परिणाम स्रोतों से सत्यापित नहीं हैं।",
+    review: "कानूनी समीक्षा", reviewHelp: "दर्ज जानकारी, निकाले गए तथ्यों और AI सुझावों की अलग-अलग समीक्षा करें।",
     providedInfo: "आपके द्वारा दी गई जानकारी", retryReview: "समीक्षा करें / फिर से प्रयास करें", reviewing: "समीक्षा हो रही है…",
     generateSubmit: "तैयार करें और जमा करें", finalHelp: "अंतिम शिकायत और सहायक दस्तावेज़ जाँचें।",
     confirmation: "मैंने ऊपर दी जानकारी की समीक्षा की है और यह मेरे इच्छित विवरण को दर्शाती है।",
@@ -92,6 +93,7 @@ export const COMPLAINT_COPY = {
     downloadPdf: "PDF डाउनलोड करें", submit: "शिकायत जमा करें", submitting: "जमा हो रही है…", back: "वापस", continue: "आगे बढ़ें",
     reviewFailure: "कानूनी समीक्षा पूरी नहीं हो सकी।",
     reviewLoading: "AI सुझाव और कानूनी जानकारी का सारांश तैयार हो रहा है।",
+    reviewTimeout: "कानूनी शोध में अपेक्षा से अधिक समय लग रहा है। समीक्षा फिर से करें।",
     witnessPlaceholder: "ज्ञात नाम या संबंधित विवरण",
     englishOnlyHelp: "सभी फ़ॉर्म विवरण अंग्रेज़ी में दर्ज करें।",
     englishOnlyError: "फ़ॉर्म विवरण अंग्रेज़ी में दर्ज करें।",
@@ -113,7 +115,7 @@ export const COMPLAINT_COPY = {
     evidenceTypes: "ಸಾಕ್ಷ್ಯದ ಪ್ರಕಾರಗಳು", supportingDocs: "ಪೋಷಕ ದಾಖಲೆಗಳಿವೆಯೇ?",
     chooseFiles: "ಸಾಕ್ಷ್ಯ ಫೈಲ್‌ಗಳನ್ನು ಆಯ್ಕೆಮಾಡಿ", uploading: "ಅಪ್‌ಲೋಡ್ ಆಗುತ್ತಿದೆ…", fileHelp: "PDF, JPG, PNG, WEBP, MP4, WEBM ಅಥವಾ TXT. ಒಟ್ಟು 10 ಫೈಲ್‌ಗಳು; ಪ್ರತಿ ಫೈಲ್ 15 MB ವರೆಗೆ.",
     remove: "ತೆಗೆದುಹಾಕಿ", contacted: "ವಿರುದ್ಧ ಪಕ್ಷವನ್ನು ಸಂಪರ್ಕಿಸಿದ್ದೀರಾ?", response: "ಅವರು ಏನು ಪ್ರತಿಕ್ರಿಯಿಸಿದರು?",
-    review: "ಕಾನೂನು ಪರಿಶೀಲನೆ", reviewHelp: "ಸಂಗ್ರಹಿಸಿದ ಮಾಹಿತಿ, NLP ಸಂಗತಿಗಳು ಮತ್ತು AI ಸಲಹೆಗಳನ್ನು ಪ್ರತ್ಯೇಕವಾಗಿ ಪರಿಶೀಲಿಸಿ. AI ಫಲಿತಾಂಶಗಳು ಮೂಲಗಳಿಂದ ಪರಿಶೀಲಿತವಾಗಿಲ್ಲ.",
+    review: "ಕಾನೂನು ಪರಿಶೀಲನೆ", reviewHelp: "ಸಂಗ್ರಹಿಸಿದ ಮಾಹಿತಿ, ಹೊರತೆಗೆದ ಸಂಗತಿಗಳು ಮತ್ತು AI ಸಲಹೆಗಳನ್ನು ಪ್ರತ್ಯೇಕವಾಗಿ ಪರಿಶೀಲಿಸಿ.",
     providedInfo: "ನೀವು ನೀಡಿದ ಮಾಹಿತಿ", retryReview: "ಪರಿಶೀಲಿಸಿ / ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ", reviewing: "ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…",
     generateSubmit: "ರಚಿಸಿ ಮತ್ತು ಸಲ್ಲಿಸಿ", finalHelp: "ಅಂತಿಮ ದೂರನ್ನು ಮತ್ತು ಪೋಷಕ ದಾಖಲೆಗಳನ್ನು ಪರಿಶೀಲಿಸಿ.",
     confirmation: "ಮೇಲಿನ ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿದ್ದೇನೆ ಮತ್ತು ಅದು ನಾನು ಸಲ್ಲಿಸಲು ಉದ್ದೇಶಿಸಿದ ವಿವರಗಳನ್ನು ಪ್ರತಿಬಿಂಬಿಸುತ್ತದೆ.",
@@ -121,6 +123,7 @@ export const COMPLAINT_COPY = {
     downloadPdf: "PDF ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ", submit: "ದೂರನ್ನು ಸಲ್ಲಿಸಿ", submitting: "ಸಲ್ಲಿಸಲಾಗುತ್ತಿದೆ…", back: "ಹಿಂದೆ", continue: "ಮುಂದುವರಿಸಿ",
     reviewFailure: "ಕಾನೂನು ಪರಿಶೀಲನೆ ಪೂರ್ಣಗೊಳ್ಳಲಿಲ್ಲ.",
     reviewLoading: "AI ಸಲಹೆಗಳು ಮತ್ತು ಕಾನೂನು ಮಾಹಿತಿ ಸಾರಾಂಶ ಸಿದ್ಧಪಡಿಸಲಾಗುತ್ತಿದೆ.",
+    reviewTimeout: "ಕಾನೂನು ಸಂಶೋಧನೆಗೆ ನಿರೀಕ್ಷೆಗಿಂತ ಹೆಚ್ಚು ಸಮಯ ಬೇಕಾಗಿದೆ. ಪರಿಶೀಲನೆಯನ್ನು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
     witnessPlaceholder: "ನಿಮಗೆ ತಿಳಿದಿರುವ ಹೆಸರುಗಳು ಅಥವಾ ಸಂಬಂಧಿತ ವಿವರಗಳು",
     englishOnlyHelp: "ಎಲ್ಲಾ ಫಾರ್ಮ್ ಮೌಲ್ಯಗಳನ್ನು ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ನಮೂದಿಸಿ.",
     englishOnlyError: "ಫಾರ್ಮ್ ಮೌಲ್ಯಗಳನ್ನು ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ನಮೂದಿಸಿ.",
@@ -142,7 +145,7 @@ export const COMPLAINT_COPY = {
     evidenceTypes: "ஆதார வகைகள்", supportingDocs: "துணை ஆவணங்கள் உள்ளனவா?",
     chooseFiles: "ஆதாரக் கோப்புகளைத் தேர்ந்தெடுக்கவும்", uploading: "பதிவேற்றப்படுகிறது…", fileHelp: "PDF, JPG, PNG, WEBP, MP4, WEBM அல்லது TXT. மொத்தம் 10 கோப்புகள்; ஒவ்வொன்றும் 15 MB வரை.",
     remove: "நீக்கு", contacted: "எதிர்தரப்பைத் தொடர்புகொண்டீர்களா?", response: "அவர்கள் என்ன பதிலளித்தார்கள்?",
-    review: "சட்ட ஆய்வு", reviewHelp: "சேகரித்த தகவல், NLP உண்மைகள் மற்றும் AI பரிந்துரைகளைத் தனித்தனியாக மதிப்பாய்வு செய்யவும். AI முடிவுகள் ஆதாரங்களால் சரிபார்க்கப்படவில்லை.",
+    review: "சட்ட ஆய்வு", reviewHelp: "சேகரித்த தகவல், பிரித்தெடுக்கப்பட்ட உண்மைகள் மற்றும் AI பரிந்துரைகளைத் தனித்தனியாக மதிப்பாய்வு செய்யவும்.",
     providedInfo: "நீங்கள் வழங்கிய தகவல்", retryReview: "ஆய்வு செய் / மீண்டும் முயற்சி செய்", reviewing: "ஆய்வு செய்யப்படுகிறது…",
     generateSubmit: "உருவாக்கி சமர்ப்பிக்கவும்", finalHelp: "இறுதி புகாரையும் துணை ஆவணங்களையும் மதிப்பாய்வு செய்யவும்.",
     confirmation: "மேலுள்ள தகவலை மதிப்பாய்வு செய்து, நான் சமர்ப்பிக்க விரும்புவதை அது பிரதிபலிக்கிறது என்பதை உறுதிப்படுத்துகிறேன்.",
@@ -150,6 +153,7 @@ export const COMPLAINT_COPY = {
     downloadPdf: "PDF பதிவிறக்கு", submit: "புகாரைச் சமர்ப்பி", submitting: "சமர்ப்பிக்கப்படுகிறது…", back: "பின்செல்", continue: "தொடர்க",
     reviewFailure: "சட்ட ஆய்வை முடிக்க முடியவில்லை.",
     reviewLoading: "AI பரிந்துரைகளும் சட்டத் தகவல் சுருக்கமும் தயாராகின்றன.",
+    reviewTimeout: "சட்ட ஆய்வு எதிர்பார்த்ததை விட அதிக நேரம் எடுக்கிறது. மீண்டும் முயற்சிக்கவும்.",
     witnessPlaceholder: "உங்களுக்குத் தெரிந்த பெயர்கள் அல்லது தொடர்புடைய விவரங்கள்",
     englishOnlyHelp: "அனைத்து படிவ மதிப்புகளையும் ஆங்கிலத்தில் உள்ளிடவும்.",
     englishOnlyError: "படிவ மதிப்புகளை ஆங்கிலத்தில் உள்ளிடவும்.",
@@ -171,7 +175,7 @@ export const COMPLAINT_COPY = {
     evidenceTypes: "ఆధారాల రకాలు", supportingDocs: "సహాయక పత్రాలు ఉన్నాయా?",
     chooseFiles: "ఆధార ఫైళ్లను ఎంచుకోండి", uploading: "అప్‌లోడ్ అవుతోంది…", fileHelp: "PDF, JPG, PNG, WEBP, MP4, WEBM లేదా TXT. మొత్తం 10 ఫైళ్లు; ఒక్కోటి 15 MB వరకు.",
     remove: "తొలగించు", contacted: "ఎదురుపక్షాన్ని సంప్రదించారా?", response: "వారు ఏమి సమాధానం ఇచ్చారు?",
-    review: "న్యాయ సమీక్ష", reviewHelp: "సేకరించిన సమాచారం, NLP వాస్తవాలు మరియు AI సూచనలను విడిగా పరిశీలించండి. AI ఫలితాలు మూలాల ద్వారా ధృవీకరించబడలేదు.",
+    review: "న్యాయ సమీక్ష", reviewHelp: "సేకరించిన సమాచారం, వెలికితీసిన వాస్తవాలు మరియు AI సూచనలను విడిగా పరిశీలించండి.",
     providedInfo: "మీరు అందించిన సమాచారం", retryReview: "సమీక్షించండి / మళ్లీ ప్రయత్నించండి", reviewing: "సమీక్షిస్తోంది…",
     generateSubmit: "తయారు చేసి సమర్పించండి", finalHelp: "చివరి ఫిర్యాదు, సహాయక పత్రాలను పరిశీలించండి.",
     confirmation: "పై సమాచారాన్ని పరిశీలించాను; ఇది నేను సమర్పించాలనుకునే వివరాలను ప్రతిబింబిస్తుంది.",
@@ -179,6 +183,7 @@ export const COMPLAINT_COPY = {
     downloadPdf: "PDF డౌన్‌లోడ్ చేయండి", submit: "ఫిర్యాదు సమర్పించండి", submitting: "సమర్పిస్తోంది…", back: "వెనక్కి", continue: "కొనసాగించండి",
     reviewFailure: "న్యాయ సమీక్ష పూర్తికాలేదు.",
     reviewLoading: "AI సూచనలు మరియు న్యాయ సమాచార సారాంశం సిద్ధమవుతోంది.",
+    reviewTimeout: "న్యాయ పరిశోధనకు ఊహించిన దానికంటే ఎక్కువ సమయం పడుతోంది. మళ్లీ ప్రయత్నించండి.",
     witnessPlaceholder: "మీకు తెలిసిన పేర్లు లేదా సంబంధిత వివరాలు",
     englishOnlyHelp: "అన్ని ఫారమ్ విలువలను ఆంగ్లంలో నమోదు చేయండి.",
     englishOnlyError: "ఫారమ్ విలువలను ఆంగ్లంలో నమోదు చేయండి.",
@@ -193,25 +198,19 @@ const COMPLAINT_STATUS_COPY = {
     pageDescription: "Complete and review each step. Your details are saved as a private draft",
     draftLoading: "Opening your saved complaint draft…", draftSaving: "Saving draft…", draftSaved: "Draft saved",
     savedPdfMissing: "The saved PDF preview is unavailable. Generate the PDF again before submitting.",
-    complaintRegistered: "Complaint registered", backendConfirmed: "The backend confirmed case",
+    invalidPdfResponse: "The server did not return a valid complaint PDF. Please try again.",
+    submissionSuccess: "Complaint Submitted Successfully!", referenceId: "Complaint Reference ID",
     currentStatus: "Current status", viewCase: "View case", downloadFinalPdf: "Download final PDF",
     registeredNotice: "The complaint is registered. The case ID and current status shown above came from the backend.",
     wizardAria: "Complaint submission steps", attachedDocuments: "Attached documents",
     generatedLabel: "Generated", confirmBeforePdf: "Confirm that you reviewed the information before generating the PDF.",
     pdfGenerated: "PDF generated by the backend. Review the preview before submitting.",
     uploadSuccess: "Evidence file(s) uploaded securely.",
-    reviewRetryNotice: "Review could not be completed. Your entered information is saved. Retry the AI suggestions and legal-information summary.",
-    noVerifiedSources: "No external legal sources are searched or verified for this AI-generated information.",
     aiSuggestionsDisclaimer: "Automated extraction and AI content are suggestions for review. Only the information you entered is treated as your reported facts.",
     nlpHeading: "Legal Entity & Fact Extraction",
     suggestedCategories: "Suggested categories",
     aiSuggestionsHeading: "Intake Analysis Suggestions",
-    aiExtractionUnavailable: "Field extraction is currently unavailable:",
-    noAiSuggestions: "No automated suggestions were returned.",
     legalSummaryHeading: "Legal Assessment & Statutory Summary",
-    noLegalSummary: "No legal assessment summary was returned.",
-    legalLlmUnavailable: "The legal analysis engine was unavailable:",
-    noSummaryReturned: "No summary was returned.",
     legalInformationDisclaimer: "This is general legal information for review, not legal advice or a guarantee of outcome.",
     noNlpResults: "No keywords, entities or categories were returned by the NLP service.",
     originalText: "Original text", correctedText: "Corrected text",
@@ -225,25 +224,19 @@ const COMPLAINT_STATUS_COPY = {
     pageDescription: "हर चरण पूरा करें और जाँचें। आपकी जानकारी निजी ड्राफ़्ट में सहेजी जाती है; AI सुझाव सत्यापित तथ्य नहीं हैं।",
     draftLoading: "सहेजा गया शिकायत ड्राफ़्ट खोला जा रहा है…", draftSaving: "ड्राफ़्ट सहेजा जा रहा है…", draftSaved: "ड्राफ़्ट सहेजा गया",
     savedPdfMissing: "सहेजा गया PDF पूर्वावलोकन उपलब्ध नहीं है। जमा करने से पहले PDF फिर बनाएँ।",
-    complaintRegistered: "शिकायत दर्ज हुई", backendConfirmed: "बैकएंड ने मामले की पुष्टि की",
+    invalidPdfResponse: "सर्वर ने मान्य शिकायत PDF नहीं लौटाई। कृपया फिर प्रयास करें।",
+    submissionSuccess: "शिकायत सफलतापूर्वक जमा हुई!", referenceId: "शिकायत संदर्भ आईडी",
     currentStatus: "वर्तमान स्थिति", viewCase: "मामला देखें", downloadFinalPdf: "अंतिम PDF डाउनलोड करें",
     registeredNotice: "शिकायत दर्ज हो गई है। ऊपर दिखाया गया केस आईडी और वर्तमान स्थिति बैकएंड से मिले हैं।",
     wizardAria: "शिकायत जमा करने के चरण", attachedDocuments: "संलग्न दस्तावेज़",
     generatedLabel: "बनाया गया", confirmBeforePdf: "PDF बनाने से पहले पुष्टि करें कि आपने जानकारी जाँच ली है।",
     pdfGenerated: "बैकएंड ने PDF बनाया है। जमा करने से पहले पूर्वावलोकन जाँचें।",
     uploadSuccess: "साक्ष्य फ़ाइलें सुरक्षित रूप से अपलोड हुईं।",
-    reviewRetryNotice: "समीक्षा पूरी नहीं हो सकी। आपकी दर्ज जानकारी सहेजी गई है। AI सुझाव और कानूनी जानकारी का सारांश पाने के लिए फिर प्रयास करें।",
-    noVerifiedSources: "इस AI-निर्मित जानकारी के लिए कानूनी स्रोत प्राप्त या सत्यापित नहीं किए गए हैं।",
     aiSuggestionsDisclaimer: "स्वचालित निष्कर्ष और AI सामग्री समीक्षा के सुझाव हैं। केवल आपके द्वारा दी गई जानकारी को आपके बताए तथ्य माना जाता है।",
     nlpHeading: "स्वचालित NLP निष्कर्ष — अपने विवरण से मिलान करें",
     suggestedCategories: "सुझाई गई श्रेणियाँ",
     aiSuggestionsHeading: "AI द्वारा निकाले गए ड्राफ़्ट सुझाव — सत्यापित तथ्य नहीं",
-    aiExtractionUnavailable: "AI फ़ील्ड निष्कर्षण उपलब्ध नहीं है:",
-    noAiSuggestions: "कोई AI सुझाव नहीं मिला।",
     legalSummaryHeading: "LLM कानूनी जानकारी सारांश — AI-निर्मित, सत्यापित तथ्य नहीं",
-    noLegalSummary: "LLM कानूनी जानकारी का कोई सारांश नहीं मिला।",
-    legalLlmUnavailable: "कानूनी जानकारी वाला LLM उपलब्ध नहीं था:",
-    noSummaryReturned: "कोई सारांश नहीं मिला।",
     legalInformationDisclaimer: "यह समीक्षा के लिए सामान्य कानूनी जानकारी है, कानूनी सलाह या परिणाम की गारंटी नहीं।",
     noNlpResults: "NLP सेवा से कोई कीवर्ड, इकाई या श्रेणी नहीं मिली।",
     originalText: "मूल पाठ", correctedText: "सुधारा गया पाठ",
@@ -257,25 +250,19 @@ const COMPLAINT_STATUS_COPY = {
     pageDescription: "ಪ್ರತಿ ಹಂತವನ್ನು ಪೂರ್ಣಗೊಳಿಸಿ ಪರಿಶೀಲಿಸಿ. ನಿಮ್ಮ ವಿವರಗಳನ್ನು ಖಾಸಗಿ ಕರಡಾಗಿ ಉಳಿಸಲಾಗುತ್ತದೆ; AI ಸಲಹೆಗಳನ್ನು ಪರಿಶೀಲಿತ ಸಂಗತಿಗಳೆಂದು ಪರಿಗಣಿಸುವುದಿಲ್ಲ.",
     draftLoading: "ಉಳಿಸಿದ ದೂರಿನ ಕರಡನ್ನು ತೆರೆಯಲಾಗುತ್ತಿದೆ…", draftSaving: "ಕರಡನ್ನು ಉಳಿಸಲಾಗುತ್ತಿದೆ…", draftSaved: "ಕರಡು ಉಳಿಸಲಾಗಿದೆ",
     savedPdfMissing: "ಉಳಿಸಿದ PDF ಪೂರ್ವವೀಕ್ಷಣೆ ಲಭ್ಯವಿಲ್ಲ. ಸಲ್ಲಿಸುವ ಮೊದಲು PDF ಅನ್ನು ಮತ್ತೆ ರಚಿಸಿ.",
-    complaintRegistered: "ದೂರು ನೋಂದಾಯಿಸಲಾಗಿದೆ", backendConfirmed: "ಬ್ಯಾಕೆಂಡ್ ಪ್ರಕರಣವನ್ನು ದೃಢಪಡಿಸಿದೆ",
+    invalidPdfResponse: "ಸರ್ವರ್ ಮಾನ್ಯವಾದ ದೂರು PDF ಅನ್ನು ಹಿಂತಿರುಗಿಸಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    submissionSuccess: "ದೂರು ಯಶಸ್ವಿಯಾಗಿ ಸಲ್ಲಿಸಲಾಗಿದೆ!", referenceId: "ದೂರು ಉಲ್ಲೇಖ ID",
     currentStatus: "ಪ್ರಸ್ತುತ ಸ್ಥಿತಿ", viewCase: "ಪ್ರಕರಣವನ್ನು ನೋಡಿ", downloadFinalPdf: "ಅಂತಿಮ PDF ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
     registeredNotice: "ದೂರು ನೋಂದಾಯಿಸಲಾಗಿದೆ. ಮೇಲಿನ ಪ್ರಕರಣದ ID ಮತ್ತು ಪ್ರಸ್ತುತ ಸ್ಥಿತಿಯನ್ನು ಬ್ಯಾಕೆಂಡ್ ದೃಢಪಡಿಸಿದೆ.",
     wizardAria: "ದೂರು ಸಲ್ಲಿಸುವ ಹಂತಗಳು", attachedDocuments: "ಲಗತ್ತಿಸಿದ ದಾಖಲೆಗಳು",
     generatedLabel: "ರಚಿಸಲಾಗಿದೆ", confirmBeforePdf: "PDF ರಚಿಸುವ ಮೊದಲು ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿರುವುದನ್ನು ದೃಢೀಕರಿಸಿ.",
     pdfGenerated: "ಬ್ಯಾಕೆಂಡ್ PDF ರಚಿಸಿದೆ. ಸಲ್ಲಿಸುವ ಮೊದಲು ಪೂರ್ವವೀಕ್ಷಣೆಯನ್ನು ಪರಿಶೀಲಿಸಿ.",
     uploadSuccess: "ಸಾಕ್ಷ್ಯ ಫೈಲ್‌ಗಳನ್ನು ಸುರಕ್ಷಿತವಾಗಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲಾಗಿದೆ.",
-    reviewRetryNotice: "ಪರಿಶೀಲನೆ ಪೂರ್ಣಗೊಳ್ಳಲಿಲ್ಲ. ನೀವು ನಮೂದಿಸಿದ ಮಾಹಿತಿ ಉಳಿಸಲಾಗಿದೆ. AI ಸಲಹೆಗಳು ಮತ್ತು ಕಾನೂನು ಮಾಹಿತಿ ಸಾರಾಂಶಕ್ಕಾಗಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
-    noVerifiedSources: "ಈ AI-ರಚಿಸಿದ ಮಾಹಿತಿಗಾಗಿ ಕಾನೂನು ಮೂಲಗಳನ್ನು ಪಡೆಯಲಾಗಿಲ್ಲ ಅಥವಾ ಪರಿಶೀಲಿಸಲಾಗಿಲ್ಲ.",
     aiSuggestionsDisclaimer: "ಸ್ವಯಂಚಾಲಿತ ಹೊರತೆಗೆಯುವಿಕೆ ಮತ್ತು AI ವಿಷಯವು ಪರಿಶೀಲನೆಗಾಗಿ ಸಲಹೆಗಳಾಗಿವೆ. ನೀವು ನಮೂದಿಸಿದ ಮಾಹಿತಿಯನ್ನಷ್ಟೇ ನಿಮ್ಮ ವರದಿಯಾದ ಸಂಗತಿಗಳೆಂದು ಪರಿಗಣಿಸಲಾಗುತ್ತದೆ.",
     nlpHeading: "ಸ್ವಯಂಚಾಲಿತ NLP ಹೊರತೆಗೆಯುವಿಕೆ — ನಿಮ್ಮ ವಿವರಗಳೊಂದಿಗೆ ಪರಿಶೀಲಿಸಿ",
     suggestedCategories: "ಸೂಚಿಸಿದ ವರ್ಗಗಳು",
     aiSuggestionsHeading: "AI ಹೊರತೆಗೆದ ಕರಡು ಸಲಹೆಗಳು — ಪರಿಶೀಲಿತ ಸಂಗತಿಗಳಲ್ಲ",
-    aiExtractionUnavailable: "AI ಕ್ಷೇತ್ರ ಹೊರತೆಗೆಯುವಿಕೆ ಲಭ್ಯವಿಲ್ಲ:",
-    noAiSuggestions: "ಯಾವುದೇ AI ಸಲಹೆಗಳು ಬಂದಿಲ್ಲ.",
     legalSummaryHeading: "LLM ಕಾನೂನು ಮಾಹಿತಿ ಸಾರಾಂಶ — AI ರಚಿಸಿದ್ದು, ಪರಿಶೀಲಿತ ಸಂಗತಿಗಳಲ್ಲ",
-    noLegalSummary: "LLM ಕಾನೂನು ಮಾಹಿತಿ ಸಾರಾಂಶ ಬಂದಿಲ್ಲ.",
-    legalLlmUnavailable: "ಕಾನೂನು ಮಾಹಿತಿ LLM ಲಭ್ಯವಿರಲಿಲ್ಲ:",
-    noSummaryReturned: "ಯಾವುದೇ ಸಾರಾಂಶ ಬಂದಿಲ್ಲ.",
     legalInformationDisclaimer: "ಇದು ಪರಿಶೀಲನೆಗಾಗಿ ಸಾಮಾನ್ಯ ಕಾನೂನು ಮಾಹಿತಿ; ಕಾನೂನು ಸಲಹೆ ಅಥವಾ ಫಲಿತಾಂಶದ ಭರವಸೆ ಅಲ್ಲ.",
     noNlpResults: "NLP ಸೇವೆಯಿಂದ ಕೀವರ್ಡ್‌ಗಳು, ಅಂಶಗಳು ಅಥವಾ ವರ್ಗಗಳು ಬಂದಿಲ್ಲ.",
     originalText: "ಮೂಲ ಪಠ್ಯ", correctedText: "ಸರಿಪಡಿಸಿದ ಪಠ್ಯ",
@@ -289,25 +276,19 @@ const COMPLAINT_STATUS_COPY = {
     pageDescription: "ஒவ்வொரு படியையும் முடித்து மதிப்பாய்வு செய்யவும். உங்கள் விவரங்கள் தனிப்பட்ட வரைவாகச் சேமிக்கப்படும்; AI பரிந்துரைகள் சரிபார்க்கப்பட்ட உண்மைகளாகக் கருதப்படாது.",
     draftLoading: "சேமித்த புகார் வரைவு திறக்கப்படுகிறது…", draftSaving: "வரைவு சேமிக்கப்படுகிறது…", draftSaved: "வரைவு சேமிக்கப்பட்டது",
     savedPdfMissing: "சேமித்த PDF முன்னோட்டம் கிடைக்கவில்லை. சமர்ப்பிப்பதற்கு முன் PDF-ஐ மீண்டும் உருவாக்கவும்.",
-    complaintRegistered: "புகார் பதிவு செய்யப்பட்டது", backendConfirmed: "பின்தள அமைப்பு வழக்கை உறுதிப்படுத்தியது",
+    invalidPdfResponse: "சேவையகம் செல்லுபடியாகும் புகார் PDF-ஐ வழங்கவில்லை. மீண்டும் முயற்சிக்கவும்.",
+    submissionSuccess: "புகார் வெற்றிகரமாகச் சமர்ப்பிக்கப்பட்டது!", referenceId: "புகார் குறிப்பு ID",
     currentStatus: "தற்போதைய நிலை", viewCase: "வழக்கைப் பார்க்கவும்", downloadFinalPdf: "இறுதி PDF-ஐப் பதிவிறக்கவும்",
     registeredNotice: "புகார் பதிவு செய்யப்பட்டது. மேலே காட்டப்பட்ட வழக்கு ID மற்றும் நிலை பின்தள அமைப்பிலிருந்து உறுதிப்படுத்தப்பட்டவை.",
     wizardAria: "புகார் சமர்ப்பிப்பு படிகள்", attachedDocuments: "இணைக்கப்பட்ட ஆவணங்கள்",
     generatedLabel: "உருவாக்கப்பட்டது", confirmBeforePdf: "PDF உருவாக்கும் முன் தகவலை மதிப்பாய்வு செய்ததை உறுதிப்படுத்தவும்.",
     pdfGenerated: "பின்தள அமைப்பு PDF-ஐ உருவாக்கியது. சமர்ப்பிப்பதற்கு முன் முன்னோட்டத்தைச் சரிபார்க்கவும்.",
     uploadSuccess: "ஆதாரக் கோப்புகள் பாதுகாப்பாகப் பதிவேற்றப்பட்டன.",
-    reviewRetryNotice: "மதிப்பாய்வு முடிக்கப்படவில்லை. நீங்கள் உள்ளிட்ட தகவல் சேமிக்கப்பட்டுள்ளது. AI பரிந்துரைகள் மற்றும் சட்டத் தகவல் சுருக்கத்திற்கு மீண்டும் முயற்சிக்கவும்.",
-    noVerifiedSources: "இந்த AI உருவாக்கிய தகவலுக்காக சட்ட ஆதாரங்கள் பெறப்படவோ சரிபார்க்கப்படவோ இல்லை.",
     aiSuggestionsDisclaimer: "தானியங்கி பிரித்தெடுப்பும் AI உள்ளடக்கமும் மதிப்பாய்வுக்கான பரிந்துரைகள். நீங்கள் உள்ளிட்ட தகவல் மட்டுமே நீங்கள் தெரிவித்த உண்மைகளாகக் கருதப்படும்.",
     nlpHeading: "தானியங்கி NLP பிரித்தெடுப்பு — உங்கள் தகவலுடன் சரிபார்க்கவும்",
     suggestedCategories: "பரிந்துரைக்கப்பட்ட வகைகள்",
     aiSuggestionsHeading: "AI பிரித்தெடுத்த வரைவு பரிந்துரைகள் — சரிபார்க்கப்பட்ட உண்மைகள் அல்ல",
-    aiExtractionUnavailable: "AI புலம் பிரித்தெடுப்பு கிடைக்கவில்லை:",
-    noAiSuggestions: "AI பரிந்துரைகள் எதுவும் திரும்பவில்லை.",
     legalSummaryHeading: "LLM சட்டத் தகவல் சுருக்கம் — AI உருவாக்கியது, சரிபார்க்கப்பட்ட உண்மைகள் அல்ல",
-    noLegalSummary: "LLM சட்டத் தகவல் சுருக்கம் எதுவும் திரும்பவில்லை.",
-    legalLlmUnavailable: "சட்டத் தகவல் LLM கிடைக்கவில்லை:",
-    noSummaryReturned: "சுருக்கம் எதுவும் திரும்பவில்லை.",
     legalInformationDisclaimer: "இது மதிப்பாய்வுக்கான பொதுவான சட்டத் தகவல்; சட்ட ஆலோசனையோ முடிவு உத்தரவாதமோ அல்ல.",
     noNlpResults: "NLP சேவையிலிருந்து முக்கியச்சொற்கள், கூறுகள் அல்லது வகைகள் எதுவும் கிடைக்கவில்லை.",
     originalText: "அசல் உரை", correctedText: "திருத்திய உரை",
@@ -321,25 +302,19 @@ const COMPLAINT_STATUS_COPY = {
     pageDescription: "ప్రతి దశను పూర్తి చేసి సమీక్షించండి. మీ వివరాలు ప్రైవేట్ డ్రాఫ్ట్‌గా సేవ్ అవుతాయి; AI సూచనలను ధృవీకరించిన వాస్తవాలుగా పరిగణించరు.",
     draftLoading: "సేవ్ చేసిన ఫిర్యాదు డ్రాఫ్ట్ తెరుస్తోంది…", draftSaving: "డ్రాఫ్ట్ సేవ్ చేస్తోంది…", draftSaved: "డ్రాఫ్ట్ సేవ్ అయింది",
     savedPdfMissing: "సేవ్ చేసిన PDF ప్రివ్యూ అందుబాటులో లేదు. సమర్పించే ముందు PDFని మళ్లీ రూపొందించండి.",
-    complaintRegistered: "ఫిర్యాదు నమోదు అయింది", backendConfirmed: "బ్యాకెండ్ కేసును నిర్ధారించింది",
+    invalidPdfResponse: "సర్వర్ చెల్లుబాటు అయ్యే ఫిర్యాదు PDFని అందించలేదు. దయచేసి మళ్లీ ప్రయత్నించండి.",
+    submissionSuccess: "ఫిర్యాదు విజయవంతంగా సమర్పించబడింది!", referenceId: "ఫిర్యాదు సూచన ID",
     currentStatus: "ప్రస్తుత స్థితి", viewCase: "కేసును చూడండి", downloadFinalPdf: "చివరి PDFని డౌన్‌లోడ్ చేయండి",
     registeredNotice: "ఫిర్యాదు నమోదు అయింది. పైన చూపిన కేసు ID, ప్రస్తుత స్థితి బ్యాకెండ్ ద్వారా నిర్ధారించబడ్డాయి.",
     wizardAria: "ఫిర్యాదు సమర్పణ దశలు", attachedDocuments: "జోడించిన పత్రాలు",
     generatedLabel: "రూపొందించబడింది", confirmBeforePdf: "PDF రూపొందించే ముందు సమాచారాన్ని సమీక్షించినట్లు నిర్ధారించండి.",
     pdfGenerated: "బ్యాకెండ్ PDFని రూపొందించింది. సమర్పించే ముందు ప్రివ్యూను పరిశీలించండి.",
     uploadSuccess: "ఆధార ఫైళ్లు సురక్షితంగా అప్‌లోడ్ అయ్యాయి.",
-    reviewRetryNotice: "సమీక్ష పూర్తికాలేదు. మీరు నమోదు చేసిన సమాచారం సేవ్ అయింది. AI సూచనలు మరియు న్యాయ సమాచార సారాంశం కోసం మళ్లీ ప్రయత్నించండి.",
-    noVerifiedSources: "ఈ AI రూపొందించిన సమాచారం కోసం న్యాయ మూలాలు పొందబడలేదు లేదా ధృవీకరించబడలేదు.",
     aiSuggestionsDisclaimer: "ఆటోమేటిక్ వెలికితీత, AI కంటెంట్ సమీక్ష కోసం సూచనలు మాత్రమే. మీరు నమోదు చేసిన సమాచారాన్నే మీరు తెలిపిన వాస్తవాలుగా పరిగణిస్తాం.",
     nlpHeading: "ఆటోమేటిక్ NLP వెలికితీత — మీ సమాచారంతో ధృవీకరించండి",
     suggestedCategories: "సూచించిన వర్గాలు",
     aiSuggestionsHeading: "AI వెలికితీసిన డ్రాఫ్ట్ సూచనలు — ధృవీకరించిన వాస్తవాలు కావు",
-    aiExtractionUnavailable: "AI ఫీల్డ్ వెలికితీత అందుబాటులో లేదు:",
-    noAiSuggestions: "AI సూచనలు ఏవీ తిరిగి రాలేదు.",
     legalSummaryHeading: "LLM న్యాయ సమాచార సారాంశం — AI రూపొందించింది, ధృవీకరించిన వాస్తవాలు కావు",
-    noLegalSummary: "LLM న్యాయ సమాచార సారాంశం తిరిగి రాలేదు.",
-    legalLlmUnavailable: "న్యాయ సమాచార LLM అందుబాటులో లేదు:",
-    noSummaryReturned: "సారాంశం తిరిగి రాలేదు.",
     legalInformationDisclaimer: "ఇది సమీక్ష కోసం సాధారణ న్యాయ సమాచారం మాత్రమే; న్యాయ సలహా లేదా ఫలితానికి హామీ కాదు.",
     noNlpResults: "NLP సేవ నుంచి కీలకపదాలు, అంశాలు లేదా వర్గాలు ఏవీ తిరిగి రాలేదు.",
     originalText: "అసలు పాఠ్యం", correctedText: "సరిచేసిన పాఠ్యం",
@@ -356,6 +331,279 @@ export function complaintText(language, key) {
     || COMPLAINT_COPY.en[key]
     || COMPLAINT_STATUS_COPY.en[key]
     || key;
+}
+
+const FAILED_REVIEW_STATUSES = new Set(["error", "failed", "pending", "unavailable"]);
+
+export const INITIAL_LEGAL_REVIEW_STATE = {
+  requestId: 0,
+  phase: "idle",
+  result: null,
+  error: "",
+};
+
+export function normalizeLegalReview(response, previous = {}, { finalEvent = false } = {}) {
+  if (!response || typeof response !== "object") return null;
+  const candidates = [
+    response.analysis,
+    response.result?.analysis,
+    response.result,
+    response.final,
+    response,
+    previous,
+  ].filter((candidate) => candidate && typeof candidate === "object");
+  const result = candidates.find((candidate) =>
+    ["legal_review", "summary_and_findings", "answer"].some(
+      (key) => typeof candidate[key] === "string",
+    ),
+  );
+  if (!result) return null;
+  const statuses = [
+    result.legal_ai_status,
+    result.status,
+    response.legal_ai_status,
+    response.status,
+  ].filter((status) => typeof status === "string").map((status) => status.toLowerCase());
+  if (
+    statuses.some((status) => FAILED_REVIEW_STATUSES.has(status))
+    || (!finalEvent && statuses.includes("generating"))
+  ) {
+    return null;
+  }
+  const answer = [
+    result.legal_review,
+    result.summary_and_findings,
+    result.answer,
+  ].find((candidate) => typeof candidate === "string" && candidate.trim());
+  if (!answer) return null;
+  const citationSources = [
+    result.legal_citations,
+    result.citations,
+    result.sources,
+    response.legal_citations,
+    response.citations,
+    response.sources,
+    previous.legal_citations,
+  ].filter(Array.isArray);
+  const citations = citationSources.find((items) => items.length > 0)
+    || citationSources[0]
+    || [];
+  return {
+    ...previous,
+    ...result,
+    legal_ai_status: "available",
+    legal_review: answer.trim(),
+    summary_and_findings: answer.trim(),
+    legal_citations: citations,
+  };
+}
+
+export function isLegalReviewComplete(state) {
+  return state?.phase === "completed"
+    && Boolean(normalizeLegalReview(state.result?.analysis));
+}
+
+export async function isValidComplaintPdf(pdf, blob) {
+  if (
+    !pdf
+    || typeof pdf.file_name !== "string"
+    || !pdf.file_name.trim()
+    || !(blob instanceof Blob)
+    || blob.type !== "application/pdf"
+    || blob.size < 5
+  ) {
+    return false;
+  }
+  return (await blob.slice(0, 5).text()) === "%PDF-";
+}
+
+export function canContinueComplaintStep(step, reviewState) {
+  return step !== 3 || isLegalReviewComplete(reviewState);
+}
+
+function reviewResult(analysis) {
+  const visibleAnalysis = { ...analysis };
+  delete visibleAnalysis.legal_retrieval_status;
+  return {
+    status: "success",
+    analysis: visibleAnalysis,
+    nlp_extraction: visibleAnalysis.nlp_extraction,
+    suggested_categories: visibleAnalysis.suggested_categories || [],
+  };
+}
+
+export function legalReviewReducer(state, action) {
+  if (action.type === "reset") {
+    return {
+      ...INITIAL_LEGAL_REVIEW_STATE,
+      requestId: action.requestId,
+    };
+  }
+  if (action.requestId !== state.requestId) {
+    if (
+      action.requestId < state.requestId
+      || !["start", "restore"].includes(action.type)
+    ) {
+      return state;
+    }
+  }
+  if (state.phase === "completed" && action.type !== "reset" && action.type !== "start") {
+    return state;
+  }
+
+  switch (action.type) {
+    case "restore": {
+      const restored = normalizeLegalReview(action.review);
+      return restored
+        ? {
+            requestId: action.requestId,
+            phase: "completed",
+            result: reviewResult(restored),
+            error: "",
+          }
+        : restoredIncompleteReview(action.review, action.requestId);
+    }
+    case "start":
+      return {
+        requestId: action.requestId,
+        phase: "streaming",
+        result: state.phase === "failed" ? state.result : null,
+        error: "",
+        retryingAnswer: state.phase === "failed"
+          && Boolean(state.result?.analysis?.legal_review),
+      };
+    case "analysis":
+      if (state.phase !== "streaming") return state;
+      return {
+        ...state,
+        result: reviewResult({
+          ...action.data,
+          legal_review: state.retryingAnswer
+            ? state.result?.analysis?.legal_review || ""
+            : "",
+          legal_citations: state.retryingAnswer
+            ? state.result?.analysis?.legal_citations || []
+            : [],
+        }),
+      };
+    case "sources":
+      if (state.phase !== "streaming" || !state.result) return state;
+      return {
+        ...state,
+        result: {
+          ...state.result,
+          analysis: {
+            ...state.result.analysis,
+            ...(Array.isArray(action.data.citations)
+              ? { legal_citations: action.data.citations }
+              : {}),
+          },
+        },
+      };
+    case "delta":
+      if (state.phase !== "streaming" || typeof action.data.text !== "string") return state;
+      return {
+        ...state,
+        retryingAnswer: false,
+        result: reviewResult({
+          ...(state.result?.analysis || {}),
+          legal_ai_status: "generating",
+          answerRevision: state.retryingAnswer
+            ? (state.result?.analysis?.answerRevision || 0) + 1
+            : state.result?.analysis?.answerRevision,
+          legal_review: state.retryingAnswer
+            ? action.data.text
+            : `${state.result?.analysis?.legal_review || ""}${action.data.text}`,
+        }),
+      };
+    case "resetAnswer":
+      if (state.phase !== "streaming" || typeof action.data.text !== "string") return state;
+      return {
+        ...state,
+        retryingAnswer: false,
+        result: reviewResult({
+          ...(state.result?.analysis || {}),
+          legal_ai_status: "generating",
+          answerRevision: (state.result?.analysis?.answerRevision || 0) + 1,
+          legal_review: action.data.text,
+        }),
+      };
+    case "complete": {
+      if (state.phase !== "streaming") return state;
+      const normalized = normalizeLegalReview(
+        action.data,
+        state.result?.analysis,
+        { finalEvent: true },
+      );
+      return normalized
+        ? {
+            requestId: state.requestId,
+            phase: "completed",
+            result: reviewResult(normalized),
+            error: "",
+          }
+        : {
+            ...failedReviewState(state),
+            phase: "failed",
+            error: action.error,
+          };
+    }
+    case "fail":
+      return {
+        ...failedReviewState(state),
+        phase: "failed",
+        error: action.error,
+      };
+    default:
+      return state;
+  }
+}
+
+function failedReviewState(state) {
+  if (!state.result?.analysis) return state;
+  return {
+    ...state,
+    result: reviewResult({
+      ...state.result.analysis,
+      legal_ai_status: "failed",
+    }),
+  };
+}
+
+function restoredIncompleteReview(review, requestId) {
+  const candidates = [
+    review?.analysis,
+    review?.result?.analysis,
+    review?.result,
+    review,
+  ].filter((candidate) => candidate && typeof candidate === "object");
+  const result = candidates.find((candidate) =>
+    ["legal_review", "summary_and_findings", "answer", "legal_ai_status"]
+      .some((key) => key in candidate),
+  );
+  if (!result || !FAILED_REVIEW_STATUSES.has(
+    String(result.legal_ai_status || result.status || "").toLowerCase(),
+  )) {
+    return { ...INITIAL_LEGAL_REVIEW_STATE, requestId };
+  }
+  const answer = [
+    result.legal_review,
+    result.summary_and_findings,
+    result.answer,
+  ].find((candidate) => typeof candidate === "string" && candidate.trim()) || "";
+  const error = result.legal_ai_error || result.error
+    || complaintText("en", "reviewFailure");
+  return {
+    requestId,
+    phase: "failed",
+    result: reviewResult({
+      ...result,
+      legal_ai_status: "failed",
+      legal_review: answer,
+      summary_and_findings: answer,
+    }),
+    error,
+  };
 }
 
 const CATEGORY_LABELS = {
@@ -504,7 +752,9 @@ export function validateComplaintStep(
     return "";
   }
 
-  if (step === 3 && !analysis) return validationText(language, "review");
+  if ((step === 3 || step === 4) && !isLegalReviewComplete(analysis)) {
+    return validationText(language, "review");
+  }
   if (step === 4) {
     if (!form.information_confirmed) return validationText(language, "confirmation");
     if (!pdfGenerated) return validationText(language, "pdf");

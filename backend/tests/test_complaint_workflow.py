@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import jwt
 from flask import Flask, g
 from requests.exceptions import RequestException
 from werkzeug.datastructures import FileStorage
@@ -111,6 +112,33 @@ class ComplaintWorkflowTests(unittest.TestCase):
             g.user_role = "customer"
             response, status = complaints.save_complaint_draft.__wrapped__()
         self.assertEqual(status, 404)
+
+    def test_restoring_saved_legal_review_removes_legacy_retrieval_warning(self):
+        self.database.complaint_drafts.find_one.return_value = {
+            "draft_id": DRAFT_ID,
+            "user_id": 23,
+            "data": complete_details(),
+            "legal_review": {
+                "legal_ai_status": "available",
+                "legal_review": (
+                    "Preserve the receipt.\n\n"
+                    "Current legal sources could not be retrieved; citations may be incomplete."
+                ),
+                "summary_and_findings": (
+                    "Preserve the receipt.\n\n"
+                    "Current legal sources could not be retrieved; citations may be incomplete."
+                ),
+            },
+        }
+        with self._context(f"/api/complaints/drafts/{DRAFT_ID}", method="GET"):
+            g.user_id = 23
+            g.user_role = "customer"
+            response, status = complaints.get_complaint_draft.__wrapped__(DRAFT_ID)
+
+        self.assertEqual(status, 200)
+        legal_review = response.get_json()["draft"]["legal_review"]
+        self.assertEqual(legal_review["legal_review"], "Preserve the receipt.")
+        self.assertEqual(legal_review["summary_and_findings"], "Preserve the receipt.")
 
     def test_intake_rejects_non_english_field_values(self):
         fields, error = complaints._validate_intake_fields({
@@ -222,6 +250,7 @@ class ComplaintWorkflowTests(unittest.TestCase):
         payload = response.get_json()
         self.assertEqual(status, 200)
         self.assertEqual(payload["analysis"]["legal_ai_status"], "available")
+        self.assertEqual(payload["analysis"]["legal_retrieval_status"], "available")
         self.assertNotIn("legal_ai_provider", payload["analysis"])
         self.assertEqual(
             payload["analysis"]["legal_review"],
@@ -258,8 +287,12 @@ class ComplaintWorkflowTests(unittest.TestCase):
         payload = response.get_json()
         self.assertEqual(status, 200)
         self.assertEqual(payload["analysis"]["legal_ai_status"], "unavailable")
+        self.assertEqual(payload["analysis"]["legal_retrieval_status"], "unavailable")
         self.assertNotIn("citations", payload["analysis"])
         self.assertEqual(payload["analysis"]["ai_extraction_status"], "unavailable")
+        self.assertNotIn("ai_extraction_error", payload["analysis"])
+        self.assertNotIn("legal_ai_error", payload["analysis"])
+        self.assertNotIn("temporarily unavailable", response.get_data(as_text=True))
 
     def test_legal_review_uses_local_extraction_with_grounded_sources(self):
         fields = complete_details()
@@ -301,6 +334,204 @@ class ComplaintWorkflowTests(unittest.TestCase):
         self.assertEqual(analysis["legal_citations"][0]["id"], "S1")
         local_extraction.assert_called_once_with(fields["description"], step=0)
 
+    def test_streamed_legal_review_returns_progressive_answer_when_retrieval_fails(self):
+        final = {
+            "answer": "Preserve your receipt and seller communications.",
+            "citations": [],
+            "retrieval_status": "unavailable",
+        }
+        with (
+            self._context(
+                "/api/complaints/analyze/stream",
+                json_body=complete_details(),
+            ),
+            patch.object(
+                complaints,
+                "extract_complaint",
+                return_value={"original_text": "The product was never delivered."},
+            ),
+            patch.object(
+                complaints,
+                "extract_complaint_fields_local",
+                return_value={"title": "Missing delivery"},
+            ),
+            patch.object(complaints, "analyze_text", return_value={}),
+            patch.object(complaints, "learning_context_for_user", return_value=""),
+            patch.object(
+                complaints,
+                "stream_legal_answer",
+                return_value=(
+                    {"sources": [], "retrieval_status": "unavailable"},
+                    iter([
+                        "Preserve your ",
+                        "receipt and seller communications.",
+                        {"final": final},
+                    ]),
+                ),
+            ),
+            patch.object(complaints, "store_research_instance"),
+        ):
+            g.user_id = 23
+            g.user_role = "customer"
+            response = complaints.analyze_complaint.__wrapped__()
+            body = response.get_data(as_text=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('"retrieval_status": "unavailable"', body)
+        self.assertIn('"text": "Preserve your "', body)
+        self.assertIn('"text": "receipt and seller communications."', body)
+        self.assertIn('"legal_ai_status": "available"', body)
+        self.assertNotIn("Current legal sources could not be retrieved", body)
+
+    def test_streamed_legal_review_suppresses_generated_retrieval_warning(self):
+        disclaimer = (
+            "Current legal sources could not be retrieved; citations may be incomplete."
+        )
+        final = {
+            "answer": f"Preserve the receipt.\n\n{disclaimer}",
+            "citations": [],
+            "retrieval_status": "unavailable",
+        }
+        with (
+            self._context(
+                "/api/complaints/analyze/stream",
+                json_body=complete_details(),
+            ),
+            patch.object(
+                complaints,
+                "extract_complaint",
+                return_value={"original_text": "The product was never delivered."},
+            ),
+            patch.object(
+                complaints,
+                "extract_complaint_fields_local",
+                return_value={"title": "Missing delivery"},
+            ),
+            patch.object(complaints, "analyze_text", return_value={}),
+            patch.object(complaints, "learning_context_for_user", return_value=""),
+            patch.object(
+                complaints,
+                "stream_legal_answer",
+                return_value=(
+                    {"sources": [], "retrieval_status": "unavailable"},
+                    iter([
+                        f"Preserve the receipt.\n\n{disclaimer}",
+                        {"final": final},
+                    ]),
+                ),
+            ),
+            patch.object(complaints, "store_research_instance"),
+        ):
+            g.user_id = 23
+            g.user_role = "customer"
+            response = complaints.analyze_complaint.__wrapped__()
+            body = response.get_data(as_text=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Preserve the receipt.", body)
+        self.assertNotIn(disclaimer, body)
+        self.assertIn('"legal_ai_status": "available"', body)
+
+    def test_failed_stream_persists_partial_legal_review_for_retry(self):
+        def partial_answer():
+            yield "The available facts indicate a possible remedy."
+            raise complaints.AIProvidersUnavailable("Provider failure")
+
+        self.database.complaint_drafts.find_one.return_value = {
+            "draft_id": DRAFT_ID,
+            "user_id": 23,
+        }
+        with (
+            self._context(
+                "/api/complaints/analyze/stream",
+                json_body={**complete_details(), "draft_id": DRAFT_ID},
+            ),
+            patch.object(
+                complaints,
+                "extract_complaint",
+                return_value={"original_text": "The product was never delivered."},
+            ),
+            patch.object(
+                complaints,
+                "extract_complaint_fields_local",
+                return_value={"title": "Missing delivery"},
+            ),
+            patch.object(complaints, "analyze_text", return_value={}),
+            patch.object(complaints, "learning_context_for_user", return_value=""),
+            patch.object(
+                complaints,
+                "stream_legal_answer",
+                return_value=(
+                    {"sources": [], "retrieval_status": "unavailable"},
+                    partial_answer(),
+                ),
+            ),
+        ):
+            g.user_id = 23
+            g.user_role = "customer"
+            response = complaints.analyze_complaint.__wrapped__()
+            body = response.get_data(as_text=True)
+
+        self.assertIn('"text": "The available facts indicate a possible remedy."', body)
+        self.assertNotIn("event: reset", body)
+        self.assertIn("event: error", body)
+        saved = self.database.complaint_drafts.update_one.call_args.args[1]["$set"]["legal_review"]
+        self.assertEqual(saved["legal_ai_status"], "failed")
+        self.assertEqual(
+            saved["legal_review"],
+            "The available facts indicate a possible remedy.",
+        )
+
+    def test_streamed_legal_review_preserves_retrieved_citations(self):
+        source = {
+            "id": "S1",
+            "title": "Consumer Protection Act",
+            "url": "https://example.gov/consumer-act",
+            "source": "Government",
+            "excerpt": "Official legal excerpt.",
+        }
+        final = {
+            "answer": "Review the official source [S1].",
+            "citations": [source],
+            "retrieval_status": "available",
+        }
+        with (
+            self._context(
+                "/api/complaints/analyze/stream",
+                json_body=complete_details(),
+            ),
+            patch.object(
+                complaints,
+                "extract_complaint",
+                return_value={"original_text": "Complaint facts."},
+            ),
+            patch.object(
+                complaints,
+                "extract_complaint_fields_local",
+                return_value={"title": "Complaint"},
+            ),
+            patch.object(complaints, "analyze_text", return_value={}),
+            patch.object(complaints, "learning_context_for_user", return_value=""),
+            patch.object(
+                complaints,
+                "stream_legal_answer",
+                return_value=(
+                    {"sources": [source], "retrieval_status": "available"},
+                    iter(["Review the official source [S1].", {"final": final}]),
+                ),
+            ),
+            patch.object(complaints, "store_research_instance"),
+        ):
+            g.user_id = 23
+            g.user_role = "customer"
+            response = complaints.analyze_complaint.__wrapped__()
+            body = response.get_data(as_text=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('"retrieval_status": "available"', body)
+        self.assertIn('"id": "S1"', body)
+        self.assertIn('"legal_citations"', body)
+
     def test_reportlab_generates_pdf_from_confirmed_draft(self):
         fields = complete_details()
         self.database.complaint_drafts.find_one.return_value = {
@@ -309,6 +540,7 @@ class ComplaintWorkflowTests(unittest.TestCase):
             "data": fields,
             "evidence": [{"file_name": "receipt.pdf"}],
             "legal_review": {
+                "legal_ai_status": "available",
                 "summary_and_findings": "AI review summary",
             },
         }
@@ -329,6 +561,97 @@ class ComplaintWorkflowTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertTrue((Path(directory) / response.get_json()["pdf"]["file_name"]).is_file())
             self.assertEqual(self.database.complaint_drafts.update_one.call_args.args[1]["$set"]["pdf"]["dossier_id"], response.get_json()["pdf"]["dossier_id"])
+
+    def test_pdf_generation_requires_a_completed_legal_review(self):
+        self.database.complaint_drafts.find_one.return_value = {
+            "draft_id": DRAFT_ID,
+            "user_id": 23,
+            "data": complete_details(
+                supporting_documents_exist=False,
+                evidence_types=[],
+            ),
+            "evidence": [],
+            "legal_review": {
+                "legal_ai_status": "failed",
+                "legal_review": "Partial legal review.",
+            },
+        }
+        with self._context(f"/api/complaints/drafts/{DRAFT_ID}/pdf", json_body={}):
+            g.user_id = 23
+            g.user_role = "customer"
+            response, status = complaints.generate_complaint_draft_pdf.__wrapped__(
+                DRAFT_ID,
+            )
+
+        self.assertEqual(status, 400)
+        self.assertIn("legal review", response.get_json()["error"].lower())
+        self.database.users.find_one.assert_not_called()
+
+    def test_generated_draft_pdf_is_saved_and_returned_by_download_route(self):
+        fields = complete_details()
+        draft = {
+            "draft_id": DRAFT_ID,
+            "user_id": 23,
+            "data": fields,
+            "evidence": [{"file_name": "receipt.pdf"}],
+            "legal_review": {
+                "legal_ai_status": "available",
+                "legal_review": "Completed legal review.",
+            },
+        }
+        self.database.complaint_drafts.find_one.return_value = draft
+        self.database.users.find_one.return_value = {
+            "full_name": "Asha Rao",
+            "email": "asha@example.test",
+        }
+
+        with TemporaryDirectory() as directory:
+            documents_dir = Path(directory)
+            self.app.register_blueprint(complaints.complaints_bp)
+            client = self.app.test_client()
+            token = jwt.encode(
+                {
+                    "sub": "23",
+                    "role": "customer",
+                    "exp": int(datetime.now(timezone.utc).timestamp()) + 300,
+                },
+                "pdf-workflow-test-secret-0123456789",
+                algorithm="HS256",
+            )
+            headers = {"Authorization": f"Bearer {token}"}
+            with (
+                patch.object(pdf_generator, "DOCUMENTS_DIR", documents_dir),
+                patch.object(complaints, "DOCUMENTS_DIR", documents_dir),
+                patch.dict("os.environ", {"JWT_SECRET": "pdf-workflow-test-secret-0123456789"}),
+            ):
+                generated = client.post(
+                    f"/api/complaints/drafts/{DRAFT_ID}/pdf",
+                    json={},
+                    headers=headers,
+                )
+                payload = generated.get_json()
+                self.assertEqual(generated.status_code, 200)
+                self.assertEqual(payload["status"], "success")
+                pdf_path = documents_dir / payload["pdf"]["file_name"]
+                self.assertTrue(pdf_path.is_file())
+                self.assertEqual(payload["pdf"]["dossier_id"], self.database.complaint_drafts.update_one.call_args.args[1]["$set"]["pdf"]["dossier_id"])
+
+                draft["pdf"] = {
+                    **payload["pdf"],
+                    "file_path": str(pdf_path),
+                }
+                downloaded = client.get(
+                    f"/api/complaints/drafts/{DRAFT_ID}/pdf",
+                    headers=headers,
+                )
+
+                self.assertEqual(downloaded.status_code, 200)
+                self.assertEqual(downloaded.mimetype, "application/pdf")
+                try:
+                    self.assertTrue(downloaded.data.startswith(b"%PDF-"))
+                    self.assertTrue(downloaded.headers["Content-Disposition"].startswith("inline;"))
+                finally:
+                    downloaded.close()
 
     def test_submit_requires_conditional_details_and_generated_pdf(self):
         fields = complete_details(witnesses_exist=True, witness_details="")
@@ -363,6 +686,7 @@ class ComplaintWorkflowTests(unittest.TestCase):
                     "file_size": 100,
                 }],
                 "legal_review": {
+                    "legal_ai_status": "available",
                     "summary_and_findings": "AI review summary",
                 },
                 "pdf": {

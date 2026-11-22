@@ -29,6 +29,7 @@ from routes.learning import (
     learning_context_for_user,
     store_research_instance,
 )
+from routes.notifications import create_notification
 from semantic_learning import analyze_text
 
 
@@ -182,6 +183,19 @@ def complaint_updates(complaint_id):
         database.case_updates.insert_one(update)
         update.pop("_id", None)
 
+        recipient_id = complaint.get("user_id") if g.user_id != complaint.get("user_id") else complaint.get("assigned_lawyer_id")
+        if recipient_id:
+            create_notification(
+                database=database,
+                user_id=recipient_id,
+                title=f"Case Status Update: {status.replace('_', ' ').title()}",
+                message=f"Official procedural update on Case #{complaint_id}: '{message.strip()[:140]}'",
+                category="Matter Update",
+                type_="status_change",
+                case_id=complaint_id,
+                link=f"/cases/{complaint_id}",
+            )
+
         return jsonify({
             "status": "success",
             "message": "Case status updated successfully.",
@@ -256,6 +270,19 @@ def complaint_documents(complaint_id):
 
         database.generated_documents.insert_one(document)
         document.pop("_id", None)
+
+        recipient_id = complaint.get("user_id") if g.user_id != complaint.get("user_id") else complaint.get("assigned_lawyer_id")
+        if recipient_id:
+            create_notification(
+                database=database,
+                user_id=recipient_id,
+                title="Official Case Document Compiled",
+                message=f"Advocate has compiled an official legal dossier PDF for Case #{complaint_id}.",
+                category="Document Update",
+                type_="document_update",
+                case_id=complaint_id,
+                link=f"/cases/{complaint_id}?tab=documents",
+            )
 
         return jsonify({
             "status": "success",
@@ -592,7 +619,7 @@ def legal_chat(complaint_id):
         current_app.logger.exception("AI legal chat failed.")
         return jsonify({
             "status": "error",
-            "message": "The AI service is temporarily unavailable. Please try again.",
+            "code": "generation_failed",
         }), 502
 
 
@@ -726,6 +753,21 @@ def case_calls(complaint_id: int):
                 "updated_at": now,
             }
             database.case_calls.insert_one(call)
+            caller_name = "User"
+            users_col = getattr(database, "users", None)
+            if users_col is not None:
+                caller = users_col.find_one({"id": g.user_id}) or {}
+                caller_name = caller.get("display_name") or caller.get("full_name") or "User"
+            create_notification(
+                database=database,
+                user_id=call["recipient_id"],
+                title=f"Incoming {media_type.capitalize()} Consultation Call",
+                message=f"{caller_name} is calling you for Case #{complaint_id}.",
+                category="Call Activity",
+                type_="incoming_call",
+                case_id=complaint_id,
+                link=f"/cases/{complaint_id}?tab=direct_chat",
+            )
             ice_servers, turn_configured = _ice_server_configuration(g.user_id)
             return jsonify({
                 "status": "success",
@@ -835,6 +877,40 @@ def case_call_action(complaint_id: int, call_id: str):
                 "status": "error",
                 "message": "The call is no longer available.",
             }), 409
+
+        if action == "reject":
+            recip_name = "User"
+            users_col = getattr(database, "users", None)
+            if users_col is not None:
+                recipient = users_col.find_one({"id": call["recipient_id"]}) or {}
+                recip_name = recipient.get("display_name") or recipient.get("full_name") or "User"
+            create_notification(
+                database=database,
+                user_id=call["caller_id"],
+                title=f"{call.get('media_type', 'Call').capitalize()} Call Declined",
+                message=f"{recip_name} was unable to accept your {call.get('media_type', 'audio')} call for Case #{complaint_id}.",
+                category="Call Activity",
+                type_="missed_call",
+                case_id=complaint_id,
+                link=f"/cases/{complaint_id}?tab=direct_chat",
+            )
+        elif action == "end" and call.get("status") == "ringing":
+            caller_name = "User"
+            users_col = getattr(database, "users", None)
+            if users_col is not None:
+                caller = users_col.find_one({"id": call["caller_id"]}) or {}
+                caller_name = caller.get("display_name") or caller.get("full_name") or "User"
+            create_notification(
+                database=database,
+                user_id=call["recipient_id"],
+                title=f"Missed {call.get('media_type', 'audio').capitalize()} Call",
+                message=f"You missed a {call.get('media_type', 'audio')} call from {caller_name} for Case #{complaint_id}.",
+                category="Call Activity",
+                type_="missed_call",
+                case_id=complaint_id,
+                link=f"/cases/{complaint_id}?tab=direct_chat",
+            )
+
         return jsonify({"status": "success", "call": _call_payload(updated)}), 200
     except PyMongoError:
         current_app.logger.exception("Could not update call %s.", call_id)
@@ -991,11 +1067,29 @@ def get_case_direct_messages(complaint_id: int):
             database.users.find_one({"id": complaint.get("assigned_lawyer_id")}) or {}
         )
 
+        counterparty_id = (
+            complaint.get("assigned_lawyer_id")
+            if g.user_role == "customer"
+            else complaint.get("user_id")
+        )
+        is_online = False
+        is_typing = False
+        redis_client = current_app.extensions.get("redis_client")
+        if redis_client:
+            try:
+                redis_client.set(f"presence:{complaint_id}:{g.user_id}", "1", ex=12)
+                is_online = bool(redis_client.get(f"presence:{complaint_id}:{counterparty_id}"))
+                is_typing = bool(redis_client.get(f"typing:{complaint_id}:{counterparty_id}"))
+            except Exception:
+                pass
+
         return (
             jsonify({
                 "status": "success",
                 "complaint_id": complaint_id,
                 "case_title": complaint.get("title", ""),
+                "counterparty_online": is_online,
+                "counterparty_typing": is_typing,
                 "client": {
                     "id": client_user.get("id"),
                     "display_name": client_user.get("display_name")
@@ -1046,6 +1140,9 @@ def post_case_direct_message(complaint_id: int):
     sender_name = sender.get("display_name") or sender.get("full_name") or "User"
     sender_avatar = sender.get("profile_picture")
 
+    reply_to = data.get("reply_to") if isinstance(data.get("reply_to"), dict) else None
+    attachment = data.get("attachment") if isinstance(data.get("attachment"), dict) else None
+
     now = datetime.now(timezone.utc)
     msg_id = _next_id(database, "case_direct_messages")
     msg_doc = {
@@ -1058,11 +1155,32 @@ def post_case_direct_message(complaint_id: int):
         "message": clean_message,
         "created_at": now,
         "read_by": [g.user_id],
+        "reactions": [],
+        "reply_to": reply_to,
+        "attachment": attachment,
     }
 
     try:
         database.case_direct_messages.insert_one(msg_doc)
         msg_doc.pop("_id", None)
+
+        recipient_id = (
+            complaint.get("assigned_lawyer_id")
+            if g.user_role == "customer"
+            else complaint.get("user_id")
+        )
+        if recipient_id:
+            create_notification(
+                database=database,
+                user_id=recipient_id,
+                title=f"New Message from {sender_name}",
+                message=f"Case #{complaint_id}: {clean_message[:100]}",
+                category="Direct Message",
+                type_="direct_message",
+                case_id=complaint_id,
+                link=f"/cases/{complaint_id}?tab=direct_chat",
+            )
+
         return jsonify({
             "status": "success",
             "message": "Message sent.",
@@ -1071,6 +1189,86 @@ def post_case_direct_message(complaint_id: int):
     except PyMongoError:
         current_app.logger.exception("Failed to save direct message for case %s", complaint_id)
         return jsonify({"status": "error", "message": "Could not send message."}), 500
+
+
+@case_management_bp.post(
+    "/api/complaints/<int:complaint_id>/direct-messages/<int:message_id>/reaction",
+)
+@token_required
+def message_reaction(complaint_id: int, message_id: int):
+    database = current_app.extensions["mongo_db"]
+    complaint = database.complaints.find_one({"id": complaint_id})
+    if not complaint:
+        return jsonify({"status": "error", "message": "Case not found."}), 404
+    auth_err = _check_accepted_case_access(complaint)
+    if auth_err:
+        return auth_err
+
+    data = request.get_json(silent=True) or {}
+    emoji = data.get("emoji")
+    user = database.users.find_one({"id": g.user_id}) or {}
+    user_name = user.get("display_name") or user.get("full_name") or "User"
+
+    msg = database.case_direct_messages.find_one({
+        "id": message_id,
+        "complaint_id": complaint_id,
+    })
+    if not msg:
+        return jsonify({"status": "error", "message": "Message not found."}), 404
+
+    reactions = msg.get("reactions") or []
+    # If same emoji already exists by user, remove it (toggle off); otherwise replace or add
+    existing = next((r for r in reactions if r.get("user_id") == g.user_id), None)
+    if existing and existing.get("emoji") == emoji:
+        reactions = [r for r in reactions if r.get("user_id") != g.user_id]
+    else:
+        reactions = [r for r in reactions if r.get("user_id") != g.user_id]
+        if emoji and isinstance(emoji, str) and emoji.strip():
+            reactions.append({
+                "emoji": emoji.strip(),
+                "user_id": g.user_id,
+                "user_name": user_name,
+            })
+
+    try:
+        database.case_direct_messages.update_one(
+            {"id": message_id},
+            {"$set": {"reactions": reactions}},
+        )
+        return jsonify({"status": "success", "reactions": reactions}), 200
+    except PyMongoError:
+        current_app.logger.exception("Failed to save reaction on message %s", message_id)
+        return jsonify({"status": "error", "message": "Could not save reaction."}), 500
+
+
+@case_management_bp.post(
+    "/api/complaints/<int:complaint_id>/presence",
+)
+@token_required
+def chat_presence(complaint_id: int):
+    database = current_app.extensions["mongo_db"]
+    complaint = database.complaints.find_one({"id": complaint_id})
+    if not complaint:
+        return jsonify({"status": "error", "message": "Case not found."}), 404
+    auth_err = _check_accepted_case_access(complaint)
+    if auth_err:
+        return auth_err
+
+    data = request.get_json(silent=True) or {}
+    is_typing = bool(data.get("is_typing", False))
+
+    redis_client = current_app.extensions.get("redis_client")
+    if redis_client:
+        try:
+            redis_client.set(f"presence:{complaint_id}:{g.user_id}", "1", ex=12)
+            if is_typing:
+                redis_client.set(f"typing:{complaint_id}:{g.user_id}", "1", ex=4)
+            else:
+                redis_client.delete(f"typing:{complaint_id}:{g.user_id}")
+        except Exception:
+            pass
+
+    return jsonify({"status": "success"}), 200
 
 
 @case_management_bp.get("/api/direct-messages/unread-counts")

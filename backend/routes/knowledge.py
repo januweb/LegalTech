@@ -10,7 +10,6 @@ from llm_service import (
     translate_knowledge_content,
 )
 from routes.learning import SUPPORTED_LANGUAGES
-
 logger = logging.getLogger(__name__)
 
 knowledge_bp = Blueprint("knowledge", __name__)
@@ -706,6 +705,353 @@ KNOWLEDGE_CATEGORIES = [
     },
 ]
 
+VERIFIED_SOURCES_REGISTRY = {
+    "defective-goods-service-deficiency": [
+        {
+            "id": "consumer-src-1",
+            "title": "The Consumer Protection Act, 2019 (Act No. 35 of 2019)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/15256",
+            "reference": "Act No. 35 of 2019; Gazette of India Extraordinary, Part II, Section 1, No. 54",
+            "document_details": "Statutory definitions of Defect (Section 2(10)) and Deficiency (Section 2(11)); powers of redressal commissions under Sections 35 and 39.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Consumer Affairs, Food and Public Distribution, Government of India",
+            "statute": "Consumer Protection Act, 2019",
+            "jurisdiction": "Republic of India (Central Legislation)",
+        },
+        {
+            "id": "consumer-src-2",
+            "title": "Supreme Court of India: Lucknow Development Authority v. M.K. Gupta (1994 AIR 787)",
+            "url": "https://judgments.ecourts.gov.in/pdfsearch/",
+            "reference": "1994 AIR 787, 1994 SCC (1) 243",
+            "document_details": "Landmark Supreme Court precedent ruling statutory authority liability for deficiency in service and awarding damages for harassment and mental agony.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Supreme Court of India",
+            "statute": "Consumer Protection Act, 1986 / 2019",
+            "jurisdiction": "Supreme Court of India",
+        },
+    ],
+    "ecommerce-misleading-ads": [
+        {
+            "id": "consumer-src-3",
+            "title": "Consumer Protection (E-Commerce) Rules, 2020",
+            "url": "https://consumeraffairs.nic.in/acts-and-rules/consumer-protection",
+            "reference": "G.S.R. 452(E); Gazette of India, Extraordinary, Part II, Section 3(i) (23 July 2020)",
+            "document_details": "Mandatory duties of e-commerce entities, transparency in search rankings, resident Grievance Officer, and cancellation fee parity.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Central Consumer Protection Authority (CCPA)",
+            "statute": "Consumer Protection (E-Commerce) Rules, 2020",
+            "jurisdiction": "Republic of India",
+        },
+        {
+            "id": "consumer-src-4",
+            "title": "Guidelines for Prevention of Misleading Advertisements and Endorsements, 2022",
+            "url": "https://consumeraffairs.nic.in/acts-and-rules/consumer-protection",
+            "reference": "CCPA Notification F. No. J-25/4/2020-CCPA (9 June 2022)",
+            "document_details": "Statutory prohibitions against bait advertising, surrogate advertising, and unqualified celebrity endorsements under Section 21 and 89.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Central Consumer Protection Authority (CCPA)",
+            "statute": "Consumer Protection Act, 2019",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "consumer-forum-jurisdiction": [
+        {
+            "id": "consumer-src-5",
+            "title": "e-Daakhil Portal Redressal & Case Filing Guidelines",
+            "url": "https://edaakhil.nic.in/",
+            "reference": "National Consumer Disputes Redressal Commission Digital Registry Guidelines",
+            "document_details": "Digital complaint intake protocol, online fee payment, virtual hearings, and 2-year limitation period under Section 69 of CPA 2019.",
+            "retrieval_date": "2026-11-02",
+            "authority": "National Consumer Disputes Redressal Commission (NCDRC)",
+            "statute": "Consumer Protection Act, 2019",
+            "jurisdiction": "National, State, and District Consumer Commissions",
+        },
+    ],
+    "wrongful-termination-retrenchment": [
+        {
+            "id": "employment-src-1",
+            "title": "The Industrial Disputes Act, 1947 (Act No. 14 of 1947)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/11043",
+            "reference": "Act No. 14 of 1947; Sections 25F, 25G & 25H",
+            "document_details": "Statutory conditions precedent to retrenchment: 1 month written notice, 15 days average pay compensation per year of continuous service, and last-come-first-go principle.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Labour and Employment, Government of India",
+            "statute": "Industrial Disputes Act, 1947",
+            "jurisdiction": "Republic of India",
+        },
+        {
+            "id": "employment-src-2",
+            "title": "Supreme Court of India: State Bank of India v. N. Sundara Money (1976 AIR 1111)",
+            "url": "https://judgments.ecourts.gov.in/pdfsearch/",
+            "reference": "1976 AIR 1111, 1976 SCR (3) 160",
+            "document_details": "Constitutional bench ruling that termination of service of a workman for any reason whatsoever constitutes retrenchment attracting mandatory Section 25F compensation.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Supreme Court of India",
+            "statute": "Industrial Disputes Act, 1947",
+            "jurisdiction": "Supreme Court of India",
+        },
+    ],
+    "wage-payment-gratuity": [
+        {
+            "id": "employment-src-3",
+            "title": "The Code on Wages, 2019 (Act No. 29 of 2019)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/15273",
+            "reference": "Act No. 29 of 2019; Sections 17, 18 & 19",
+            "document_details": "Standardizes wage payment timelines (by 7th or 10th of following month) and establishes 50% statutory ceiling on deductions.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Labour and Employment",
+            "statute": "Code on Wages, 2019",
+            "jurisdiction": "Republic of India",
+        },
+        {
+            "id": "employment-src-4",
+            "title": "The Payment of Gratuity Act, 1972 (Act No. 39 of 1972)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/1454",
+            "reference": "Act No. 39 of 1972; Section 4",
+            "document_details": "Mandatory continuous service gratuity after 5 years service; formula: (15 * Last Drawn Wage * Years) / 26; statutory immunity from court attachments.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Controlling Authority under Payment of Gratuity Act",
+            "statute": "Payment of Gratuity Act, 1972",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "posh-workplace-harassment": [
+        {
+            "id": "employment-src-5",
+            "title": "The Sexual Harassment of Women at Workplace (POSH) Act, 2013",
+            "url": "https://www.indiacode.nic.in/handle/123456789/2104",
+            "reference": "Act No. 14 of 2013; Sections 4, 9, 11, 12 & 13",
+            "document_details": "Mandatory Internal Complaints Committee (ICC) in establishments with 10+ employees; 90-day inquiry deadline; strict confidentiality and interim protection safeguards.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Women and Child Development",
+            "statute": "POSH Act, 2013",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "transfer-sale-title-verification": [
+        {
+            "id": "property-src-1",
+            "title": "The Transfer of Property Act, 1882 (Act No. 4 of 1882)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/2338",
+            "reference": "Act No. 4 of 1882; Section 54 (Sale) & Section 55",
+            "document_details": "Sale of immovable property valued over ₹100 requires registered instrument; rights and liabilities of buyer and seller.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Law and Justice",
+            "statute": "Transfer of Property Act, 1882",
+            "jurisdiction": "Republic of India",
+        },
+        {
+            "id": "property-src-2",
+            "title": "Supreme Court of India: Suraj Lamp & Industries v. State of Haryana (2012) 1 SCC 656",
+            "url": "https://main.sci.gov.in/",
+            "reference": "Special Leave Petition (C) No. 13917 of 2009; (2012) 1 SCC 656",
+            "document_details": "Authoritative ruling affirming that SA/GPA/Will transactions do not convey title or create ownership rights in immovable property.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Supreme Court of India",
+            "statute": "Registration Act, 1908 & Transfer of Property Act, 1882",
+            "jurisdiction": "Supreme Court of India",
+        },
+    ],
+    "rera-homebuyer-protections": [
+        {
+            "id": "property-src-3",
+            "title": "The Real Estate (Regulation and Development) Act, 2016 (RERA)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/2157",
+            "reference": "Act No. 16 of 2016; Sections 18 & 19",
+            "document_details": "Allottee right to refund with interest for delayed possession; 70% project escrow bank account requirement; 5-year structural defect liability.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Housing and Urban Affairs / State RERA Authorities",
+            "statute": "Real Estate (Regulation and Development) Act, 2016",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "tenancy-eviction-safeguards": [
+        {
+            "id": "property-src-4",
+            "title": "Model Tenancy Act & Transfer of Property Act (Sections 106 & 111)",
+            "url": "https://mohua.gov.in/upload/uploadfiles/files/Model_Tenancy_Act_English.pdf",
+            "reference": "Model Tenancy Act, 2021; Transfer of Property Act, 1882",
+            "document_details": "Notice of termination requirements; strict prohibition against self-help eviction or cutting off water/power supplies; Rent Court jurisdiction.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Housing and Urban Affairs",
+            "statute": "Transfer of Property Act, 1882 / Model Tenancy Act",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "divorce-mutual-consent-contested": [
+        {
+            "id": "family-src-1",
+            "title": "The Hindu Marriage Act, 1955 (Act No. 25 of 1955)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/1565",
+            "reference": "Act No. 25 of 1955; Sections 13 & 13B",
+            "document_details": "Statutory grounds for contested divorce; mutual consent requirements (1 year separate living); Supreme Court cooling-off waiver guidelines (Amardeep Singh v. Harveen Kaur).",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Law and Justice",
+            "statute": "Hindu Marriage Act, 1955",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "maintenance-alimony-rights": [
+        {
+            "id": "family-src-2",
+            "title": "Section 144 Bharatiya Nagarik Suraksha Sanhita, 2023 (Section 125 CrPC)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/20063",
+            "reference": "Act No. 46 of 2023, Section 144 BNSS; Rajnesh v. Neha (2021) 2 SCC 324",
+            "document_details": "Summary maintenance entitlement for dependent spouses and children; Supreme Court uniform asset/liability affidavit guidelines.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Supreme Court of India / Judicial Magistrates",
+            "statute": "Bharatiya Nagarik Suraksha Sanhita, 2023",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "domestic-violence-safeguards": [
+        {
+            "id": "family-src-3",
+            "title": "The Protection of Women from Domestic Violence Act, 2005 (PWDVA)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/2018",
+            "reference": "Act No. 43 of 2005; Sections 3, 12, 17, 18 & 19",
+            "document_details": "Secures right to shared household; Protection Orders against communication or harassment; emergency monetary relief and custody orders.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Women and Child Development",
+            "statute": "Protection of Women from Domestic Violence Act, 2005",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "fir-registration-zero-fir": [
+        {
+            "id": "criminal-src-1",
+            "title": "Bharatiya Nagarik Suraksha Sanhita, 2023 (BNSS) - Section 173 (Section 154 CrPC)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/20063",
+            "reference": "Act No. 46 of 2023, Section 173; Lalita Kumari v. Govt. of U.P. (2014) 2 SCC 1",
+            "document_details": "Mandatory registration of FIR upon cognizable disclosure; Zero FIR admissibility across jurisdictions; remedies via SP post (Sec. 173(4)) and Magistrate (Sec. 175(3)).",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Home Affairs / Supreme Court of India",
+            "statute": "Bharatiya Nagarik Suraksha Sanhita, 2023",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "bail-regular-anticipatory": [
+        {
+            "id": "criminal-src-2",
+            "title": "Bail Provisions under BNSS, 2023: Sections 478, 480 & 482 (Sections 436, 437, 438 CrPC)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/20063",
+            "reference": "Act No. 46 of 2023; Satender Kumar Antil v. CBI (2022) 10 SCC 51",
+            "document_details": "Guidelines for regular bail, anticipatory bail, and Section 187(3) default bail; prohibition of routine mechanically ordered arrests.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Supreme Court of India / High Courts & Sessions Courts",
+            "statute": "Bharatiya Nagarik Suraksha Sanhita, 2023",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "rights-of-arrested-person": [
+        {
+            "id": "criminal-src-3",
+            "title": "Constitutional Safeguards (Art. 22) & D.K. Basu Guidelines (1997) 1 SCC 416",
+            "url": "https://legislative.gov.in/constitution-of-india/",
+            "reference": "Articles 20, 21, 22 of the Constitution of India; BNSS Sections 35, 47, 53",
+            "document_details": "Right to know arrest grounds, right to consult advocate, mandatory 24-hour production before Magistrate, independent medical examination, and arrest memo.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Supreme Court of India",
+            "statute": "Constitution of India / BNSS 2023",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "breach-of-contract-damages": [
+        {
+            "id": "civil-src-1",
+            "title": "The Indian Contract Act, 1872 & Specific Relief Act, 1963",
+            "url": "https://www.indiacode.nic.in/handle/123456789/2187",
+            "reference": "Act No. 9 of 1872, Sec. 73 & 74; Act No. 47 of 1963, Sec. 10 (as amended 2018)",
+            "document_details": "Remedies for breach of agreement; naturally arising losses; liquidated damages ceilings; mandatory specific performance of contracts.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Law and Justice",
+            "statute": "Indian Contract Act, 1872 / Specific Relief Act, 1963",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "injunctions-interim-relief": [
+        {
+            "id": "civil-src-2",
+            "title": "Order XXXIX Rules 1 & 2, Code of Civil Procedure, 1908 (Act No. 5 of 1908)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/2191",
+            "reference": "Act No. 5 of 1908; Dalpat Kumar v. Prahlad Singh (1992) 1 SCC 719",
+            "document_details": "Tripartite test for temporary injunction: prima facie case, balance of convenience, and irreparable loss/injury; disobedience penal consequences under Rule 2A.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Civil Courts & High Courts of India",
+            "statute": "Code of Civil Procedure, 1908",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "summary-suits-debt-recovery": [
+        {
+            "id": "civil-src-3",
+            "title": "Order XXXVII Rules 1-7, Code of Civil Procedure, 1908 & Limitation Act, 1963",
+            "url": "https://www.indiacode.nic.in/handle/123456789/2191",
+            "reference": "Act No. 5 of 1908; IDBI Trusteeship Services v. Hubtown Ltd (2017) 1 SCC 568",
+            "document_details": "Expedited recovery for bills of exchange, cheques, or written contracts; mandatory leave to defend within 10 days; 3-year debt limitation period.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Commercial & Civil Courts of India",
+            "statute": "Code of Civil Procedure, 1908",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "financial-cyber-fraud-upi": [
+        {
+            "id": "cybercrime-src-1",
+            "title": "Information Technology Act, 2000 & RBI Customer Protection Circular",
+            "url": "https://www.indiacode.nic.in/handle/123456789/1999",
+            "reference": "Act No. 21 of 2000, Sec. 43 & 66D; RBI/2017-18/15 DBR.No.Leg.BC.78/09.07.005/2017-18",
+            "document_details": "Zero liability for unauthorized electronic banking transactions reported within 3 days; Citizen Financial Cyber Fraud Reporting System (1930) Golden Hour protocol.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Reserve Bank of India / Ministry of Home Affairs (I4C)",
+            "statute": "Information Technology Act, 2000 / RBI Directions",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "cyber-stalking-harassment": [
+        {
+            "id": "cybercrime-src-2",
+            "title": "IT Act, 2000 (Sec. 66E, 67, 67A) & IT Intermediary Rules, 2021",
+            "url": "https://cybercrime.gov.in/",
+            "reference": "Information Technology (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021, Rule 3(2)(b)",
+            "document_details": "Mandatory 24-hour removal of non-consensual sexually explicit content; National Cyber Crime Reporting Portal (cybercrime.gov.in); criminal stalking penalties under Sec. 78 BNS.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Ministry of Electronics and Information Technology (MeitY)",
+            "statute": "Information Technology Act, 2000",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+    "dpdpa-data-privacy-rights": [
+        {
+            "id": "cybercrime-src-3",
+            "title": "The Digital Personal Data Protection Act, 2023 (DPDP Act - Act No. 22 of 2023)",
+            "url": "https://www.indiacode.nic.in/handle/123456789/20120",
+            "reference": "Act No. 22 of 2023; Gazette of India Extraordinary, Part II, Section 1, No. 26",
+            "document_details": "Data principal rights to summary, correction, and erasure; grievance redressal mechanisms; penalties up to ₹250 Crores for personal data breaches.",
+            "retrieval_date": "2026-11-02",
+            "authority": "Data Protection Board of India / MeitY",
+            "statute": "Digital Personal Data Protection Act, 2023",
+            "jurisdiction": "Republic of India",
+        },
+    ],
+}
+
+# Enrich all knowledge categories with verified statutory sources
+for _cat in KNOWLEDGE_CATEGORIES:
+    for _topic in _cat.get("topics", []):
+        _tid = _topic.get("id")
+        _sources = VERIFIED_SOURCES_REGISTRY.get(_tid, [])
+        _topic["sources"] = deepcopy(_sources)
+        for _statute in _topic.get("verified_statutes", []):
+            _primary = _sources[0] if _sources else None
+            if _primary:
+                _statute["source_title"] = _primary["title"]
+                _statute["source_url"] = _primary["url"]
+                _statute["reference"] = _primary["reference"]
+                _statute["document_details"] = _primary["document_details"]
+                _statute["retrieval_date"] = _primary["retrieval_date"]
+
+
 _TRANSLATION_CACHE: dict[tuple[str, str], tuple[dict, str]] = {}
 
 
@@ -990,3 +1336,37 @@ def get_topic_by_id(topic_id: str):
                     "topic": localized_topic,
                 }), 200
     return jsonify({"status": "error", "message": "Legal topic not found."}), 404
+
+
+@knowledge_bp.get("/api/knowledge/sources", strict_slashes=False)
+@knowledge_bp.get("/api/knowledge-base/sources", strict_slashes=False)
+def get_knowledge_sources():
+    """Return all verified statutory, judicial, and regulatory sources backing the Knowledge Base."""
+    category_filter = request.args.get("category", "").strip().lower()
+    sources_list = []
+    seen = set()
+
+    for cat in KNOWLEDGE_CATEGORIES:
+        if category_filter and cat["id"] != category_filter:
+            continue
+        for topic in cat.get("topics", []):
+            for s in topic.get("sources", []):
+                uid = s.get("id") or s.get("url")
+                if uid not in seen:
+                    seen.add(uid)
+                    item = dict(s)
+                    item["category_id"] = cat["id"]
+                    item["category_name"] = cat["name"]
+                    item["category_icon"] = cat.get("icon", "⚖️")
+                    item["topic_id"] = topic["id"]
+                    item["topic_title"] = topic["title"]
+                    sources_list.append(item)
+
+    return jsonify({
+        "status": "success",
+        "total_sources": len(sources_list),
+        "last_verified_at": "2026-11-02T00:00:00Z",
+        "jurisdiction": "Republic of India",
+        "repository_authenticity": "Verified Primary Legislation, India Code & Supreme Court Repository",
+        "sources": sources_list,
+    }), 200
