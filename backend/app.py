@@ -50,8 +50,9 @@ MONGO_URI = os.environ["MONGO_URI"]
 
 mongo_client = MongoClient(
     MONGO_URI,
-    serverSelectionTimeoutMS=3000,
-    connectTimeoutMS=3000,
+    serverSelectionTimeoutMS=30000,
+    connectTimeoutMS=20000,
+    socketTimeoutMS=30000,
 )
 mongo_db = mongo_client["legaltech"]
 redis_client = redis.Redis.from_url(
