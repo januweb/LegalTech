@@ -1,3 +1,4 @@
+// Keep the default empty so Vercel can apply its /api rewrite.
 const API_BASE = import.meta.env?.VITE_API_BASE_URL || "";
 const SESSION_KEY = "legaltech.session";
 
