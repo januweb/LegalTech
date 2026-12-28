@@ -300,6 +300,10 @@ def build_legal_review_query(fields, nlp_data):
         for key in (
             "incident_date",
             "incident_location",
+            "complainant_name",
+            "complainant_phone",
+            "opposite_party_name",
+            "opposite_party_address",
             "witnesses_exist",
             "witness_details",
             "evidence_types",
@@ -307,7 +311,6 @@ def build_legal_review_query(fields, nlp_data):
             "contacted_opposite_party",
             "opposite_party_response",
         )
-        if key in fields
     }
     return f"""
 Review the supplied facts and give a concise, practical overview of relevant
@@ -321,16 +324,113 @@ Complaint description:
 Additional information supplied by the complainant:
 {json.dumps(intake_context, ensure_ascii=False)}
 
+Treat every non-empty value in the submitted complaint form above as a fact
+already provided. Use the incident date, location, party details, witness
+information, evidence details, and responses when relevant. Do not describe a
+provided value as missing. Do not independently generate a missing-facts list;
+the application will append one based on the submitted form fields.
+
 spaCy NLP extraction (supporting context only; verify against the actual facts):
 {json.dumps(nlp_data, ensure_ascii=False)}
 
 Please:
 1. Summarize the complaint and identify the key facts.
 2. Explain possible next steps in plain language.
-3. List missing facts or documents that would help assess the matter.
-4. Identify specific factual gaps. Do not invent statutes, sections,
-   judgments, or citations, and do not claim to have checked external sources.
+3. Do not invent statutes, sections, judgments, or citations, and do not claim
+   to have checked external sources.
 """.strip()
+
+
+def complaint_fact_completeness(fields):
+    """Return user-supplied review facts and gaps derived only from form values."""
+    def present(value):
+        return (
+            isinstance(value, str) and bool(value.strip())
+        ) or (
+            isinstance(value, list) and bool(value)
+        )
+    labels = (
+        ("incident_date", "Incident date"),
+        ("incident_location", "Incident location"),
+        ("complainant_name", "Complainant name"),
+        ("complainant_phone", "Complainant contact"),
+        ("opposite_party_name", "Opposite party"),
+        ("opposite_party_address", "Opposite party address"),
+    )
+    facts = [
+        f"{label}: {fields[key].strip()}"
+        for key, label in labels
+        if present(fields.get(key))
+    ]
+    gaps = [
+        label
+        for key, label in labels
+        if not present(fields.get(key))
+    ]
+
+    witness_details = fields.get("witness_details")
+    witnesses_exist = fields.get("witnesses_exist")
+    if present(witness_details):
+        facts.append(f"Witness details: {witness_details.strip()}")
+    elif witnesses_exist is False:
+        facts.append(
+            "Witness details: not provided; the form records that no witnesses "
+            "were reported."
+        )
+    elif witnesses_exist is True:
+        facts.append("Witnesses: indicated, but details were not provided.")
+        gaps.append("Witness details")
+    else:
+        facts.append("Witness information: not provided.")
+        gaps.append("Whether witnesses exist and any witness details")
+
+    evidence_types = fields.get("evidence_types")
+    if present(evidence_types):
+        facts.append("Evidence types: " + ", ".join(evidence_types))
+    documents_exist = fields.get("supporting_documents_exist")
+    if documents_exist is True:
+        facts.append("Supporting documents: yes.")
+        if not present(evidence_types):
+            gaps.append("Types of supporting documents")
+    elif documents_exist is False:
+        facts.append("Supporting documents: no.")
+    else:
+        facts.append("Whether supporting documents exist: not provided.")
+        gaps.append("Whether supporting documents exist")
+
+    contacted = fields.get("contacted_opposite_party")
+    response = fields.get("opposite_party_response")
+    if contacted is True:
+        facts.append("Contact with opposite party: yes.")
+        if present(response):
+            facts.append(f"Opposite party response: {response.strip()}")
+        else:
+            facts.append("Opposite party response: not provided.")
+            gaps.append("Opposite party response")
+    elif contacted is False:
+        facts.append("Contact with opposite party: no.")
+    else:
+        facts.append("Whether the opposite party was contacted: not provided.")
+        gaps.append("Whether the opposite party was contacted")
+
+    return facts, gaps
+
+
+def append_complaint_fact_completeness(answer, fields):
+    facts, gaps = complaint_fact_completeness(fields)
+    provided = "\n".join(f"- {fact}" for fact in facts)
+    missing = (
+        "\n".join(f"- {gap}" for gap in gaps)
+        if gaps
+        else "- No gaps identified in the submitted form fields."
+    )
+    return (
+        f"{answer.rstrip()}\n\n"
+        "### Facts recorded in your form\n"
+        f"{provided}\n\n"
+        "### Form information not provided\n"
+        f"{missing}"
+    )
 
 
 @complaints_bp.post("/api/complaints/drafts")
@@ -959,6 +1059,10 @@ def analyze_complaint():
                     query,
                     learned_context=learned_context,
                 )
+                legal_answer["answer"] = append_complaint_fact_completeness(
+                    legal_answer["answer"],
+                    fields,
+                )
                 store_research_instance(
                     database,
                     g.user_id,
@@ -1066,8 +1170,11 @@ def analyze_complaint():
                         yield encode("delta", {"text": fragment})
                     if not final_result:
                         raise RuntimeError("The legal review returned no final answer.")
-                    final_result["answer"] = sanitize_public_answer(
-                        final_result.get("answer", "".join(parts))
+                    final_result["answer"] = append_complaint_fact_completeness(
+                        sanitize_public_answer(
+                            final_result.get("answer", "".join(parts))
+                        ),
+                        fields,
                     )
                     if not final_result["answer"].strip():
                         raise RuntimeError("The legal review returned no answer.")

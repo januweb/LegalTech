@@ -61,6 +61,90 @@ class ComplaintWorkflowTests(unittest.TestCase):
         self.database.complaints.find_one.return_value = None
         self.app.extensions["mongo_db"] = self.database
 
+    def test_review_query_includes_details_from_all_filing_steps_as_supplied(self):
+        fields = complete_details(
+            incident_date="2026-02-14",
+            incident_location="Mysuru",
+            complainant_name="Asha Rao",
+            opposite_party_name="Example Store",
+            witness_details="Ravi saw the delivery.",
+            witnesses_exist=True,
+            evidence_types=["bills_receipts", "messages"],
+            opposite_party_response="The store denied receiving the complaint.",
+        )
+
+        query = complaints.build_legal_review_query(fields, {})
+
+        for supplied_detail in (
+            '"incident_date": "2026-02-14"',
+            '"incident_location": "Mysuru"',
+            '"complainant_name": "Asha Rao"',
+            '"opposite_party_name": "Example Store"',
+            '"witness_details": "Ravi saw the delivery."',
+            '"bills_receipts"',
+            '"messages"',
+            "The store denied receiving the complaint.",
+            "Do not describe a\nprovided value as missing.",
+        ):
+            with self.subTest(supplied_detail=supplied_detail):
+                self.assertIn(supplied_detail, query)
+
+    def test_factual_gap_report_uses_actual_form_data_and_witness_details(self):
+        fields = complete_details(
+            incident_date="2026-02-14",
+            incident_location="Mysuru",
+            witnesses_exist=True,
+            witness_details="Ravi saw the delivery.",
+        )
+
+        facts, gaps = complaints.complaint_fact_completeness(fields)
+        review = complaints.append_complaint_fact_completeness(
+            "Legal review summary.",
+            fields,
+        )
+
+        self.assertIn("Incident date: 2026-02-14", facts)
+        self.assertIn("Incident location: Mysuru", facts)
+        self.assertIn("Witness details: Ravi saw the delivery.", facts)
+        self.assertEqual(gaps, [])
+        self.assertIn("Ravi saw the delivery.", review)
+        self.assertIn("No gaps identified in the submitted form fields.", review)
+        self.assertNotIn("Incident date", "\n".join(gaps))
+        self.assertNotIn("Witness details", "\n".join(gaps))
+
+    def test_factual_gap_report_marks_only_blank_or_unanswered_form_fields(self):
+        fields = complete_details(
+            incident_date="",
+            incident_location="",
+            witnesses_exist=None,
+            witness_details="",
+            supporting_documents_exist=None,
+            contacted_opposite_party=None,
+            opposite_party_response="",
+        )
+
+        facts, gaps = complaints.complaint_fact_completeness(fields)
+
+        self.assertIn("Witness information: not provided.", facts)
+        self.assertIn("Incident date", gaps)
+        self.assertIn("Incident location", gaps)
+        self.assertIn("Whether witnesses exist and any witness details", gaps)
+        self.assertIn("Whether supporting documents exist", gaps)
+        self.assertIn("Whether the opposite party was contacted", gaps)
+        self.assertNotIn("Complainant name", gaps)
+        self.assertNotIn("Opposite party", gaps)
+
+    def test_no_witnesses_is_not_reported_as_missing_witness_information(self):
+        fields = complete_details(
+            witnesses_exist=False,
+            witness_details="",
+        )
+
+        facts, gaps = complaints.complaint_fact_completeness(fields)
+
+        self.assertTrue(any("no witnesses were reported" in fact for fact in facts))
+        self.assertFalse(any("witness" in gap.lower() for gap in gaps))
+
     def _context(self, path, method="POST", json_body=None, data=None):
         return self.app.test_request_context(
             path,
@@ -252,9 +336,14 @@ class ComplaintWorkflowTests(unittest.TestCase):
         self.assertEqual(payload["analysis"]["legal_ai_status"], "available")
         self.assertEqual(payload["analysis"]["legal_retrieval_status"], "available")
         self.assertNotIn("legal_ai_provider", payload["analysis"])
-        self.assertEqual(
+        self.assertTrue(
+            payload["analysis"]["legal_review"].startswith("LLM legal summary [S1]")
+        )
+        self.assertIn("Incident date: 2026-01-03", payload["analysis"]["legal_review"])
+        self.assertIn("Incident location: Bengaluru", payload["analysis"]["legal_review"])
+        self.assertIn(
+            "Witness details: not provided; the form records that no witnesses were reported.",
             payload["analysis"]["legal_review"],
-            "LLM legal summary [S1]",
         )
         self.assertEqual(payload["analysis"]["ai_extraction"]["title"], "Refund")
         self.assertEqual(payload["analysis"]["legal_citations"][0]["id"], "S1")
