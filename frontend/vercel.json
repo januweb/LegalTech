@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "https://legaltech-backend-wy64.onrender.com/api/$1"
+    }
+  ]
+}
