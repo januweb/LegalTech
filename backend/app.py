@@ -16,14 +16,18 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 load_dotenv(Path(__file__).resolve().with_name(".env"))
 
 from routes.auth import auth_bp
-from routes.assistant import assistant_bp, persist_assistant_turn
+from routes.assistant import (
+    AssistantConversationNotFound,
+    assistant_bp,
+    load_assistant_history,
+    persist_assistant_turn,
+)
 from routes.case_management import case_management_bp
 from routes.complaints import complaints_bp
 from routes.knowledge import knowledge_bp
 from routes.notifications import notifications_bp
 from routes.learning import (
     learning_bp,
-    learning_context_for_user,
     store_research_instance,
 )
 from routes.payments import payments_bp
@@ -210,63 +214,79 @@ def ask_llm():
             error="Attached text must be 12,000 characters or fewer.",
         ), 400
 
-    if not isinstance(history, list) or len(history) > 8:
-        return jsonify(
-            status="error",
-            error="Conversation history must contain no more than 8 messages.",
-        ), 400
-
     clean_history = []
-    history_length = 0
-    for message in history:
-        if (
-            not isinstance(message, dict)
-            or not isinstance(message.get("role"), str)
-            or message.get("role") not in {"user", "assistant"}
-            or not isinstance(message.get("content"), str)
-            or not message["content"].strip()
-            or len(message["content"]) > 4000
-        ):
+    if conversation_id is not None:
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
             return jsonify(
                 status="error",
-                error="Conversation history contains an invalid message.",
+                error="Conversation ID must be a non-empty string.",
             ), 400
-        history_length += len(message["content"])
-        if history_length > 8000:
+        try:
+            clean_history = load_assistant_history(
+                mongo_db,
+                g.user_id,
+                conversation_id,
+                user_msg_id,
+                assistant_msg_id,
+            )
+        except AssistantConversationNotFound:
             return jsonify(
                 status="error",
-                error="Conversation history must be 8,000 characters or fewer.",
+                error="Conversation not found.",
+            ), 404
+        except PyMongoError:
+            app.logger.exception("Could not load assistant conversation history.")
+            return jsonify(
+                status="error",
+                error="Conversation history is temporarily unavailable.",
+            ), 503
+    else:
+        if not isinstance(history, list) or len(history) > 8:
+            return jsonify(
+                status="error",
+                error="Conversation history must contain no more than 8 messages.",
             ), 400
-        clean_history.append({
-            "role": message["role"],
-            "content": message["content"].strip(),
-        })
+        history_length = 0
+        for message in history:
+            if (
+                not isinstance(message, dict)
+                or not isinstance(message.get("role"), str)
+                or message.get("role") not in {"user", "assistant"}
+                or not isinstance(message.get("content"), str)
+                or not message["content"].strip()
+                or len(message["content"]) > 4000
+            ):
+                return jsonify(
+                    status="error",
+                    error="Conversation history contains an invalid message.",
+                ), 400
+            history_length += len(message["content"])
+            if history_length > 8000:
+                return jsonify(
+                    status="error",
+                    error="Conversation history must be 8,000 characters or fewer.",
+                ), 400
+            clean_history.append({
+                "role": message["role"],
+                "content": message["content"].strip(),
+            })
 
     normalized_prompt = prompt.strip()
     analysis = analyze_text(normalized_prompt, "en")
-    try:
-        learning_meta = mongo_db.learning_meta.find_one(
-            {"_id": "semantic_index"},
-            {"version": True},
-        ) or {}
-        learning_version = learning_meta.get("version", 0)
-        if type(learning_version) is not int:
-            learning_version = 0
-    except PyMongoError:
-        app.logger.warning("Could not read the semantic index version for answer caching.")
-        learning_version = 0
+    assistant_mode = request.path.startswith("/api/assistant")
     cache_payload = json.dumps(
         {
             "user_id": str(g.user_id),
+            "conversation_id": conversation_id,
+            "assistant_mode": assistant_mode,
             "prompt": normalized_prompt,
             "history": clean_history,
             "context": user_context.strip(),
-            "learning_version": learning_version,
         },
         sort_keys=True,
         separators=(",", ":"),
     )
-    cache_key = "legaltech:assistant:v13:" + hashlib.sha256(
+    cache_key = "legaltech:assistant:v16:" + hashlib.sha256(
         cache_payload.encode("utf-8")
     ).hexdigest()
     result = None
@@ -286,38 +306,14 @@ def ask_llm():
 
     try:
         if result is None:
-            learning_context = learning_context_for_user(
-                mongo_db,
-                redis_client,
-                g.user_id,
-                normalized_prompt,
-                "en",
-                analysis,
-            )
-            if clean_history and user_context.strip():
-                result = answer_legal_question(
-                    normalized_prompt,
-                    history=clean_history,
-                    user_context=user_context.strip(),
-                    learned_context=learning_context,
-                )
-            elif clean_history:
-                result = answer_legal_question(
-                    normalized_prompt,
-                    history=clean_history,
-                    learned_context=learning_context,
-                )
-            elif user_context.strip():
-                result = answer_legal_question(
-                    normalized_prompt,
-                    user_context=user_context.strip(),
-                    learned_context=learning_context,
-                )
-            else:
-                result = answer_legal_question(
-                    normalized_prompt,
-                    learned_context=learning_context,
-                )
+            answer_options = {}
+            if clean_history:
+                answer_options["history"] = clean_history
+            if user_context.strip():
+                answer_options["user_context"] = user_context.strip()
+            if assistant_mode:
+                answer_options["assistant_mode"] = True
+            result = answer_legal_question(normalized_prompt, **answer_options)
             result["answer"] = sanitize_public_answer(
                 result.get("answer", ""),
             )
@@ -487,54 +483,59 @@ def ask_llm_stream():
         return jsonify(status="error", error="Provide a question of at most 4,000 characters."), 400
     if not isinstance(context, str) or len(context) > 12000:
         return jsonify(status="error", error="Attached text must be 12,000 characters or fewer."), 400
-    if not isinstance(history, list) or len(history) > 8:
-        return jsonify(status="error", error="Conversation history must contain no more than 8 messages."), 400
-    if any(
-        not isinstance(item, dict)
-        or not isinstance(item.get("role"), str)
-        or item.get("role") not in {"user", "assistant"}
-        or not isinstance(item.get("content"), str)
-        or not item["content"].strip()
-        or len(item["content"]) > 4000
-        for item in history
-    ) or sum(len(item["content"]) for item in history) > 8000:
-        return jsonify(status="error", error="Conversation history contains an invalid message."), 400
-
     prompt = prompt.strip()
-    history = [{"role": item["role"], "content": item["content"].strip()} for item in history]
+    if conversation_id is not None:
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            return jsonify(status="error", error="Conversation ID must be a non-empty string."), 400
+        try:
+            history = load_assistant_history(
+                mongo_db,
+                g.user_id,
+                conversation_id,
+                user_msg_id,
+                assistant_msg_id,
+            )
+        except AssistantConversationNotFound:
+            return jsonify(status="error", error="Conversation not found."), 404
+        except PyMongoError:
+            app.logger.exception("Could not load assistant conversation history.")
+            return jsonify(
+                status="error",
+                error="Conversation history is temporarily unavailable.",
+            ), 503
+    else:
+        if not isinstance(history, list) or len(history) > 8:
+            return jsonify(status="error", error="Conversation history must contain no more than 8 messages."), 400
+        if any(
+            not isinstance(item, dict)
+            or not isinstance(item.get("role"), str)
+            or item.get("role") not in {"user", "assistant"}
+            or not isinstance(item.get("content"), str)
+            or not item["content"].strip()
+            or len(item["content"]) > 4000
+            for item in history
+        ) or sum(len(item["content"]) for item in history) > 8000:
+            return jsonify(status="error", error="Conversation history contains an invalid message."), 400
+        history = [
+            {"role": item["role"], "content": item["content"].strip()}
+            for item in history
+        ]
     context = context.strip()
     analysis = analyze_text(prompt, "en")
-    learning_context = learning_context_for_user(
-        mongo_db,
-        redis_client,
-        g.user_id,
-        prompt,
-        "en",
-        analysis,
-    )
-    try:
-        learning_meta = mongo_db.learning_meta.find_one(
-            {"_id": "semantic_index"},
-            {"version": True},
-        ) or {}
-        learning_version = learning_meta.get("version", 0)
-        if type(learning_version) is not int:
-            learning_version = 0
-    except PyMongoError:
-        app.logger.warning("Could not read the semantic index version for answer caching.")
-        learning_version = 0
+    assistant_mode = request.path.startswith("/api/assistant")
     cache_payload = json.dumps(
         {
             "user_id": str(g.user_id),
+            "conversation_id": conversation_id,
+            "assistant_mode": assistant_mode,
             "prompt": prompt,
             "history": history,
             "context": context,
-            "learning_version": learning_version,
         },
         sort_keys=True,
         separators=(",", ":"),
     )
-    cache_key = "legaltech:assistant:v13:" + hashlib.sha256(
+    cache_key = "legaltech:assistant:v16:" + hashlib.sha256(
         cache_payload.encode("utf-8")
     ).hexdigest()
     cached = None
@@ -574,8 +575,6 @@ def ask_llm_stream():
                 )
             except Exception:
                 logger.exception("Failed to persist cached assistant conversation turn.")
-                yield encode("error", {"message": "Could not save this conversation. Please retry."})
-                return
             yield encode("delta", {"text": cached["answer"]})
             yield encode("done", {
                 "citations": cached.get("citations", []),
@@ -588,11 +587,13 @@ def ask_llm_stream():
             logger.info("AI stream complete duration_ms=%.1f cache_hit=true", (time.perf_counter() - started) * 1000)
             return
         try:
+            stream_options = {"assistant_mode": True} if assistant_mode else {}
             initial, fragments = stream_legal_answer(
                 prompt,
                 history,
                 context,
-                learning_context,
+                "",
+                **stream_options,
             )
             if "answer" in initial:
                 initial["answer"] = sanitize_public_answer(
@@ -613,8 +614,6 @@ def ask_llm_stream():
                     )
                 except Exception:
                     logger.exception("Failed to persist initial assistant conversation turn.")
-                    yield encode("error", {"message": "Could not save this conversation. Please retry."})
-                    return
                 yield encode("delta", {"text": initial["answer"]})
                 yield encode("done", {
                     "citations": initial.get("citations", []),
@@ -692,8 +691,6 @@ def ask_llm_stream():
                 )
             except Exception:
                 logger.exception("Failed to persist final assistant conversation turn.")
-                yield encode("error", {"message": "Could not save this conversation. Please retry."})
-                return
 
             yield encode("done", {
                 "citations": final_result.get("citations", []),

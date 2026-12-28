@@ -67,10 +67,7 @@ class AssistantApiTests(unittest.TestCase):
         self.assertNotIn("model", response.json)
         answer.assert_called_once()
         self.assertEqual(answer.call_args.args, ("Explain this legal process.",))
-        self.assertIn(
-            "original user wording remains authoritative",
-            answer.call_args.kwargs["learned_context"],
-        )
+        self.assertNotIn("learned_context", answer.call_args.kwargs)
 
     def test_ask_api_requires_authentication(self):
         with patch.dict(os.environ, {"JWT_SECRET": self.secret}):
@@ -108,12 +105,88 @@ class AssistantApiTests(unittest.TestCase):
         answer.assert_called_once()
         self.assertEqual(answer.call_args.args, ("How do I use that remedy?",))
         self.assertEqual(answer.call_args.kwargs["history"], history)
-        self.assertIn(
-            "original user wording remains authoritative",
-            answer.call_args.kwargs["learned_context"],
-        )
+        self.assertNotIn("learned_context", answer.call_args.kwargs)
 
-    def test_assistant_connects_local_nlp_and_learning_to_one_answer_request(self):
+    def test_existing_chat_uses_its_database_history_not_client_supplied_history(self):
+        token = jwt.encode(
+            {"sub": "17", "role": "customer", "exp": 4_000_000_000},
+            self.secret,
+            algorithm="HS256",
+        )
+        saved_history = [
+            {"role": "user", "content": "What is an FIR?"},
+            {"role": "assistant", "content": "An FIR records information about an offence."},
+        ]
+        with (
+            patch("app.redis_client.get", return_value=None),
+            patch("app.load_assistant_history", return_value=saved_history) as load_history,
+            patch("app.persist_assistant_turn", return_value="conversation-a"),
+            patch(
+                "app.answer_legal_question",
+                return_value={
+                    "answer": "It helps start an investigation.",
+                    "citations": [],
+                    "grounded": False,
+                },
+            ) as answer,
+            patch.dict(os.environ, {"JWT_SECRET": self.secret}),
+        ):
+            response = self.backend_app.test_client().post(
+                "/api/assistant/chat",
+                json={
+                    "prompt": "Why is it important?",
+                    "conversation_id": "conversation-a",
+                    "history": [{"role": "user", "content": "from another chat"}],
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        load_history.assert_called_once_with(
+            self.backend_app.extensions["mongo_db"],
+            17,
+            "conversation-a",
+            None,
+            None,
+        )
+        self.assertEqual(answer.call_args.kwargs["history"], saved_history)
+        self.assertTrue(answer.call_args.kwargs["assistant_mode"])
+        self.assertNotIn("learned_context", answer.call_args.kwargs)
+
+    def test_assistant_response_cache_is_scoped_per_conversation(self):
+        token = jwt.encode(
+            {"sub": "17", "role": "customer", "exp": 4_000_000_000},
+            self.secret,
+            algorithm="HS256",
+        )
+        with (
+            patch("app.redis_client.get", return_value=None) as cache_read,
+            patch("app.persist_assistant_turn", side_effect=lambda _db, _uid, cid, *_a, **_k: cid),
+            patch("app.load_assistant_history", return_value=[]),
+            patch(
+                "app.answer_legal_question",
+                return_value={"answer": "A general answer.", "citations": [], "grounded": False},
+            ),
+            patch.dict(os.environ, {"JWT_SECRET": self.secret}),
+        ):
+            client = self.backend_app.test_client()
+            for conversation_id in ("chat-one", "chat-two"):
+                response = client.post(
+                    "/api/assistant/chat",
+                    json={
+                        "prompt": "What does an FIR do?",
+                        "conversation_id": conversation_id,
+                    },
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                self.assertEqual(response.status_code, 200)
+
+        keys = [call.args[0] for call in cache_read.call_args_list]
+        self.assertEqual(len(keys), 2)
+        self.assertNotEqual(keys[0], keys[1])
+        self.assertTrue(all(key.startswith("legaltech:assistant:v16:") for key in keys))
+
+    def test_assistant_does_not_use_shared_instance_learning_context(self):
         token = jwt.encode(
             {"sub": "17", "role": "customer", "exp": 4_000_000_000},
             self.secret,
@@ -123,9 +196,9 @@ class AssistantApiTests(unittest.TestCase):
         with (
             patch("app.redis_client.get", return_value=None),
             patch(
-                "app.learning_context_for_user",
-                return_value="Private verified context example.",
-            ) as learned_context,
+                "routes.learning.learning_context_for_user",
+                return_value="Case details from another feature.",
+            ) as learning_context,
             patch(
                 "app.answer_legal_question",
                 return_value={
@@ -150,15 +223,12 @@ class AssistantApiTests(unittest.TestCase):
             response.json["analysis"]["suggested_text"],
             "the consumer needs a refund",
         )
-        learned_context.assert_called_once()
+        learning_context.assert_not_called()
         answer.assert_called_once()
         self.assertEqual(answer.call_args.args, (prompt,))
-        self.assertIn(
-            "Private verified context example.",
-            answer.call_args.kwargs["learned_context"],
-        )
+        self.assertNotIn("learned_context", answer.call_args.kwargs)
 
-    def test_assistant_answer_cache_hit_skips_learning_retrieval(self):
+    def test_assistant_answer_cache_hit_skips_generation(self):
         token = jwt.encode(
             {"sub": "17", "role": "customer", "exp": 4_000_000_000},
             self.secret,
@@ -172,7 +242,6 @@ class AssistantApiTests(unittest.TestCase):
         }
         with (
             patch("app.redis_client.get", return_value=json.dumps(cached_answer)),
-            patch("app.learning_context_for_user") as learned_context,
             patch("app.answer_legal_question") as answer,
             patch.dict(os.environ, {"JWT_SECRET": self.secret}),
         ):
@@ -184,7 +253,6 @@ class AssistantApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["answer"], "Previously answered.")
-        learned_context.assert_not_called()
         answer.assert_not_called()
 
     def test_legal_research_compatibility_route_does_not_require_web_sources(self):
@@ -203,7 +271,7 @@ class AssistantApiTests(unittest.TestCase):
                     "grounded": False,
                     "provider": "groq",
                 },
-            ),
+            ) as answer,
             patch.dict(os.environ, {"JWT_SECRET": self.secret}),
         ):
             response = self.backend_app.test_client().post(
@@ -215,6 +283,7 @@ class AssistantApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertFalse(response.json["grounded"])
         self.assertEqual(response.json["citations"], [])
+        self.assertNotIn("assistant_mode", answer.call_args.kwargs)
 
     def test_stream_route_sanitizes_internal_details_and_sends_source_events(self):
         token = jwt.encode(
@@ -275,6 +344,44 @@ class AssistantApiTests(unittest.TestCase):
             "File: notes.txt\nThe agreement states the payment date.",
         )
 
+    def test_stream_route_finishes_answer_when_persistence_fails(self):
+        token = jwt.encode(
+            {"sub": "17", "role": "customer", "exp": 4_000_000_000},
+            self.secret,
+            algorithm="HS256",
+        )
+        final = {
+            "answer": "The answer remains complete.",
+            "citations": [],
+            "grounded": False,
+            "provider": "groq",
+        }
+        with (
+            patch("app.redis_client.get", return_value=None),
+            patch("app.redis_client.set"),
+            patch("app.persist_assistant_turn", side_effect=RuntimeError("database unavailable")),
+            patch(
+                "app.stream_legal_answer",
+                return_value=(
+                    {"sources": [], "retrieval_status": "not_required"},
+                    iter(["The answer remains complete.", {"final": final}]),
+                ),
+            ),
+            patch.dict(os.environ, {"JWT_SECRET": self.secret}),
+        ):
+            response = self.backend_app.test_client().post(
+                "/api/llm/ask/stream",
+                json={"prompt": "Finish this answer"},
+                headers={"Authorization": "Bearer " + str(token)},
+                buffered=True,
+            )
+
+        body = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("The answer remains complete.", body)
+        self.assertIn("event: done", body)
+        self.assertNotIn("Could not save this conversation", body)
+
     def test_stream_route_keeps_direct_qwen_answer_without_sources(self):
         token = jwt.encode(
             {"sub": "17", "role": "customer", "exp": 4_000_000_000},
@@ -319,10 +426,9 @@ class AssistantApiTests(unittest.TestCase):
         self.assertNotIn("qwen", body.lower())
         self.assertNotIn("could not be verified", body.lower())
         self.assertIn("event: analysis", body)
-        self.assertEqual(cache_write.call_count, 2)
+        self.assertEqual(cache_write.call_count, 1)
         cache_keys = [call.args[0] for call in cache_write.call_args_list]
-        self.assertTrue(any(key.startswith("legaltech:semantic:embedding:") for key in cache_keys))
-        self.assertTrue(any(key.startswith("legaltech:assistant:v13:") for key in cache_keys))
+        self.assertTrue(any(key.startswith("legaltech:assistant:v16:") for key in cache_keys))
 
     def test_assistant_stream_suppresses_retrieval_warning_without_losing_answer(self):
         token = jwt.encode(
@@ -347,11 +453,11 @@ class AssistantApiTests(unittest.TestCase):
                     {"sources": [], "retrieval_status": "unavailable"},
                     iter([f"A useful answer.\n\n{warning}", {"final": final}]),
                 ),
-            ),
+            ) as stream_answer,
             patch.dict(os.environ, {"JWT_SECRET": self.secret}),
         ):
             response = self.backend_app.test_client().post(
-                "/api/llm/ask/stream",
+                "/api/assistant/stream",
                 json={"prompt": "What legal options are available?"},
                 headers={"Authorization": "Bearer " + str(token)},
                 buffered=True,
@@ -361,6 +467,7 @@ class AssistantApiTests(unittest.TestCase):
         self.assertIn("A useful answer.", body)
         self.assertNotIn(warning, body)
         self.assertIn("event: done", body)
+        self.assertTrue(stream_answer.call_args.kwargs["assistant_mode"])
 
     def test_saved_conversation_hides_legacy_retrieval_warning(self):
         token = jwt.encode(
@@ -413,6 +520,10 @@ class AssistantApiTests(unittest.TestCase):
 
         with (
             patch("app.redis_client.get", return_value=None),
+            patch(
+                "app.load_assistant_history",
+                return_value=[],
+            ),
             patch("app.stream_legal_answer", side_effect=lambda *args: (
                 {"sources": []},
                 partial_answer(),
@@ -578,6 +689,7 @@ class AssistantApiTests(unittest.TestCase):
         )
         with (
             patch("app.redis_client.get", return_value=None),
+            patch("app.load_assistant_history", return_value=[]),
             patch("app.answer_legal_question", side_effect=AIProvidersUnavailable("AI Gateway Connection Timeout")),
             patch("app.persist_assistant_turn") as mock_persist,
             patch.dict(os.environ, {"JWT_SECRET": self.secret}),

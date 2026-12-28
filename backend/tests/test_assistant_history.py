@@ -16,8 +16,10 @@ sys.path.insert(0, str(BACKEND_DIR))
 sys.path.insert(0, str(BACKEND_DIR / "routes"))
 
 from routes.assistant import (
+    AssistantConversationNotFound,
     clean_title_from_prompt,
     generate_conversation_id,
+    load_assistant_history,
     persist_assistant_turn,
 )
 
@@ -281,6 +283,49 @@ class AssistantHistoryTests(unittest.TestCase):
         self.assertNotIn("language", pushed_messages[1])
         self.assertNotIn("provider", pushed_messages[1])
         self.assertNotIn("model", pushed_messages[1])
+
+    def test_load_assistant_history_is_scoped_and_excludes_current_turn(self):
+        database = MagicMock()
+        database.assistant_conversations.find_one.return_value = {
+            "messages": [
+                {"id": "user-1", "role": "user", "content": "What is an FIR?"},
+                {"id": "assistant-1", "role": "assistant", "content": "An FIR is a report."},
+                {"id": "user-2", "role": "user", "content": "Why is it important?"},
+                {"id": "assistant-2", "role": "assistant", "content": "It starts investigation."},
+                {"id": "user-current", "role": "user", "content": "Current question"},
+                {"id": "assistant-current", "role": "assistant", "content": ""},
+                {"id": "error-1", "role": "assistant", "content": "Partial", "error": True},
+            ],
+        }
+
+        history = load_assistant_history(
+            database,
+            user_id=23,
+            conversation_id="conversation-a",
+            current_user_msg_id="user-current",
+            current_assistant_msg_id="assistant-current",
+        )
+
+        self.assertEqual(
+            history,
+            [
+                {"role": "user", "content": "What is an FIR?"},
+                {"role": "assistant", "content": "An FIR is a report."},
+                {"role": "user", "content": "Why is it important?"},
+                {"role": "assistant", "content": "It starts investigation."},
+            ],
+        )
+        database.assistant_conversations.find_one.assert_called_once_with(
+            {"id": "conversation-a", "user_id": 23},
+            {"_id": False, "messages": True},
+        )
+
+    def test_load_assistant_history_rejects_missing_or_other_users_conversation(self):
+        database = MagicMock()
+        database.assistant_conversations.find_one.return_value = None
+
+        with self.assertRaises(AssistantConversationNotFound):
+            load_assistant_history(database, 23, "another-users-chat")
 
 
 if __name__ == "__main__":

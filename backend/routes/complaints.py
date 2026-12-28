@@ -1074,13 +1074,6 @@ def analyze_complaint():
                     if final_result["answer"] != visible_answer:
                         yield encode("reset", {"text": ""})
                         yield encode("delta", {"text": final_result["answer"]})
-                    store_research_instance(
-                        database,
-                        g.user_id,
-                        g.user_role,
-                        query,
-                        final_result,
-                    )
                     analysis.update({
                         "summary_and_findings": final_result["answer"],
                         "legal_review": final_result["answer"],
@@ -1091,6 +1084,18 @@ def analyze_complaint():
                         ),
                         "legal_citations": final_result.get("citations", []),
                     })
+                    try:
+                        store_research_instance(
+                            database,
+                            g.user_id,
+                            g.user_role,
+                            query,
+                            final_result,
+                        )
+                    except Exception:
+                        current_app.logger.exception(
+                            "Could not save completed complaint research."
+                        )
                     if draft_id is not None:
                         database.complaint_drafts.update_one(
                             {"draft_id": draft_id, "user_id": g.user_id},

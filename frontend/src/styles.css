@@ -8377,6 +8377,17 @@ textarea {
   margin-bottom: 4px;
 }
 
+.assistant-generating-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.assistant-generating-spinner {
+  width: 16px;
+  height: 16px;
+}
+
 .streaming-badge {
   display: inline-flex;
   align-items: center;

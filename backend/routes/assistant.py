@@ -14,10 +14,61 @@ logger = logging.getLogger(__name__)
 assistant_bp = Blueprint("assistant", __name__)
 
 
+class AssistantConversationNotFound(Exception):
+    """The requested assistant conversation is missing or belongs to another user."""
+
+
 def generate_conversation_id() -> str:
     timestamp = int(time.time())
     unique_suffix = uuid.uuid4().hex[:10]
     return f"conv_{timestamp}_{unique_suffix}"
+
+
+def load_assistant_history(
+    database,
+    user_id: int,
+    conversation_id: str,
+    current_user_msg_id: str | None = None,
+    current_assistant_msg_id: str | None = None,
+) -> list[dict[str, str]]:
+    """Load bounded, prior messages from this user's persisted conversation only."""
+    conversation = database.assistant_conversations.find_one(
+        {"id": conversation_id, "user_id": int(user_id)},
+        {"_id": False, "messages": True},
+    )
+    if not isinstance(conversation, dict):
+        raise AssistantConversationNotFound
+
+    excluded_ids = (current_user_msg_id, current_assistant_msg_id)
+    history = []
+    messages = conversation.get("messages", [])
+    if not isinstance(messages, list):
+        return history
+    for message in messages:
+        if (
+            not isinstance(message, dict)
+            or message.get("id") in excluded_ids
+            or message.get("role") not in ("user", "assistant")
+            or message.get("error")
+            or not isinstance(message.get("content"), str)
+            or not message["content"].strip()
+        ):
+            continue
+        content = message["content"].strip()
+        if message["role"] == "assistant":
+            content = sanitize_public_answer(content)
+        if len(content) > 4000:
+            content = content[:3500] + "\n[Earlier answer excerpt omitted]\n" + content[-450:]
+        history.append({"role": message["role"], "content": content})
+
+    if len(history) > 8:
+        history = history[:2] + history[-6:]
+    while len(history) > 1 and sum(len(item["content"]) for item in history) > 8000:
+        if len(history) > 2:
+            history.pop(2)
+        else:
+            break
+    return history
 
 
 def clean_title_from_prompt(prompt: str) -> str:

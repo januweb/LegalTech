@@ -57,6 +57,7 @@ import {
   INITIAL_COMPLAINT_FORM,
   INITIAL_LEGAL_REVIEW_STATE,
   isLegalReviewComplete,
+  legalReviewDisplayKey,
   isValidComplaintPdf,
   legalReviewReducer,
   validateEvidenceFiles,
@@ -1220,6 +1221,7 @@ function MarkdownAnswer({
   streaming = false,
   streamKey = "",
   animate = false,
+  onDisplayStatus,
 }) {
   const [displayedText, setDisplayedText] = useState(
     streaming || animate ? "" : text,
@@ -1313,19 +1315,27 @@ function MarkdownAnswer({
     if (!streaming && !animate) {
       displayedTextRef.current = text;
       setDisplayedText(text);
+      onDisplayStatus?.(streamKey, Boolean(text));
       return undefined;
     }
     if (!text.startsWith(displayedTextRef.current)) {
       displayedTextRef.current = "";
       setDisplayedText("");
     }
-    if (displayedTextRef.current.length >= text.length) return undefined;
+    if (displayedTextRef.current.length >= text.length) {
+      onDisplayStatus?.(streamKey, Boolean(text));
+      return undefined;
+    }
+    onDisplayStatus?.(streamKey, false);
 
     let timerId;
     const revealNext = () => {
       const nextLength = Math.min(text.length, displayedTextRef.current.length + 1);
       displayedTextRef.current = text.slice(0, nextLength);
       setDisplayedText(displayedTextRef.current);
+      if (nextLength === text.length) {
+        onDisplayStatus?.(streamKey, Boolean(text));
+      }
       const now = Date.now();
       const target = scrollTargetRef.current;
       if (
@@ -1350,7 +1360,7 @@ function MarkdownAnswer({
     };
     timerId = window.setTimeout(revealNext, 0);
     return () => window.clearTimeout(timerId);
-  }, [animate, streamKey, streaming, text]);
+  }, [animate, onDisplayStatus, streamKey, streaming, text]);
 
   const blocks = parseAnswerMarkdown(displayedText);
   const renderInline = (value, keyPrefix) => (
@@ -2406,6 +2416,8 @@ function NewComplaintPage() {
   );
   const analysis = reviewState.result;
   const reviewBusy = reviewState.phase === "streaming";
+  const [displayedReviewKey, setDisplayedReviewKey] = useState("");
+  const reviewDisplayKey = legalReviewDisplayKey(reviewState);
   const [evidence, setEvidence] = useState([]);
   const [draftId, setDraftId] = useState("");
   const [draftReady, setDraftReady] = useState(false);
@@ -2432,6 +2444,13 @@ function NewComplaintPage() {
   const pdfGenerationInProgress = useRef(false);
   const submissionInProgress = useRef(false);
   const initialization = useRef(null);
+
+  const handleReviewDisplayStatus = useCallback((key, complete) => {
+    setDisplayedReviewKey((current) => {
+      if (complete) return key;
+      return current === key ? "" : current;
+    });
+  }, []);
 
   const copy = (key) => complaintText(interfaceLanguage, key);
   const steps = complaintText(interfaceLanguage, "steps");
@@ -2712,6 +2731,7 @@ function NewComplaintPage() {
       return;
     }
     if (targetStep !== step + 1) return;
+    if (!canContinueComplaintStep(step, reviewState, displayedReviewKey)) return;
     const validation = validate(step);
     if (validation) {
       setError(validation);
@@ -3167,6 +3187,13 @@ function NewComplaintPage() {
                 language={interfaceLanguage}
                 streaming={reviewBusy}
                 streamKey={`${reviewState.requestId}-${analysis.answerRevision || 0}`}
+                animate={
+                  !(
+                    isLegalReviewComplete(reviewState)
+                    && displayedReviewKey === reviewDisplayKey
+                  )
+                }
+                onDisplayStatus={handleReviewDisplayStatus}
               />
                 {reviewState.phase === "failed" && (
                   <button
@@ -3330,7 +3357,7 @@ function NewComplaintPage() {
                 busy
                 || uploading
                 || reviewBusy
-                || !canContinueComplaintStep(step, reviewState)
+                || !canContinueComplaintStep(step, reviewState, displayedReviewKey)
               }
             >
               {copy("continue")} <span aria-hidden="true">→</span>
@@ -3357,6 +3384,8 @@ function AnalysisPanel({
   language = "en",
   streaming = false,
   streamKey = "",
+  animate = streaming,
+  onDisplayStatus,
 }) {
   const nlp = result.nlp_extraction;
   const analysis = result.analysis || {};
@@ -3403,7 +3432,8 @@ function AnalysisPanel({
             text={analysis.legal_review}
             streaming={streaming}
             streamKey={streamKey}
-            animate={streaming}
+            animate={animate}
+            onDisplayStatus={onDisplayStatus}
           />
         ) : null}
         <CitationDetails citations={analysis.legal_citations} />
@@ -5498,9 +5528,6 @@ function AssistantPage() {
     const requestId = ++conversationLoadIdRef.current;
     streamControllerRef.current?.abort();
     setCurrentConversationId(convId);
-    try {
-      localStorage.setItem("legaltech.lastAssistantConversationId", convId);
-    } catch { }
     setMessages([]);
     setPrompt("");
     setFiles([]);
@@ -5540,19 +5567,14 @@ function AssistantPage() {
   }, [t]);
 
   useEffect(() => {
-    loadConversations().then((list) => {
-      if (!list || list.length === 0) return;
-      try {
-        const lastId = localStorage.getItem("legaltech.lastAssistantConversationId");
-        if (lastId && list.some((item) => item.id === lastId)) {
-          selectConversation(lastId);
-        }
-      } catch { }
-    });
+    loadConversations();
+    try {
+      localStorage.removeItem("legaltech.lastAssistantConversationId");
+    } catch { }
     return () => {
       streamControllerRef.current?.abort();
     };
-  }, [loadConversations, selectConversation]);
+  }, [loadConversations]);
 
   useEffect(() => {
     resizeComposer(promptComposerRef.current);
@@ -5739,6 +5761,7 @@ function AssistantPage() {
     const conversationTitle = question.length > 50
       ? `${question.slice(0, 47).trimEnd()}...`
       : question;
+    let receivedDone = false;
 
     try {
       if (!activeConversationId) {
@@ -5747,9 +5770,6 @@ function AssistantPage() {
         });
         activeConversationId = created.conversation.id;
         setCurrentConversationId(activeConversationId);
-        try {
-          localStorage.setItem("legaltech.lastAssistantConversationId", activeConversationId);
-        } catch { }
       }
 
       if (!isRetry) {
@@ -5857,6 +5877,7 @@ function AssistantPage() {
               ),
             );
           } else if (eventName === "done") {
+            receivedDone = true;
             setMessages((current) =>
               current.map((item) =>
                 item.id === assistantId
@@ -5896,6 +5917,9 @@ function AssistantPage() {
         },
         controller.signal,
       );
+      if (!receivedDone) {
+        throw new Error("The assistant stream ended before completion.");
+      }
     } catch {
       if (controller.signal.aborted) {
         setMessages((current) =>
@@ -6111,8 +6135,17 @@ function AssistantPage() {
                   <div className="chat-message-meta">
                     <strong>{message.role === "user" ? t("assistantYou") : t("legalAssistantTitle")}</strong>
                     {message.role === "assistant" && message.streaming && (
-                      <span className="streaming-badge" aria-live="polite">
-                        <span className="streaming-dot" /> Streaming
+                      <span className="assistant-generating-indicator" role="status" aria-label="Generating response">
+                        <span className="spinner assistant-generating-spinner" aria-hidden="true" />
+                        <button
+                          type="button"
+                          className="assistant-stop-btn assistant-stop-btn-icon"
+                          onClick={() => streamControllerRef.current?.abort()}
+                          title="Stop generating"
+                          aria-label="Stop generating"
+                        >
+                          <span aria-hidden="true">■</span>
+                        </button>
                       </span>
                     )}
                   </div>
@@ -6124,38 +6157,7 @@ function AssistantPage() {
                           streaming={message.streaming}
                           streamKey={`${message.id}-${message.answerRevision || 0}`}
                         />
-                      ) : message.streaming ? (
-                        <div className="assistant-streaming-indicator" role="status">
-                          <span className="streaming-pulse-dot" />
-                          <span className="streaming-status-text">
-                            {message.analysis?.status || t("assistantReplyLoading")}
-                          </span>
-                          <button
-                            type="button"
-                            className="assistant-stop-btn"
-                            onClick={() => streamControllerRef.current?.abort()}
-                            title="Stop generating"
-                            aria-label="Stop generating"
-                          >
-                            ⏹ Stop
-                          </button>
-                        </div>
                       ) : null}
-
-                      {message.streaming && message.content && (
-                        <div className="streaming-in-progress-bar">
-                          <span className="streaming-pulse-dot" />
-                          <button
-                            type="button"
-                            className="assistant-stop-btn-inline"
-                            onClick={() => streamControllerRef.current?.abort()}
-                            title="Stop generating"
-                            aria-label="Stop generating"
-                          >
-                            ⏹ Stop
-                          </button>
-                        </div>
-                      )}
 
                       {message.error && (
                         <div className="assistant-error-banner">
@@ -6277,8 +6279,8 @@ function AssistantPage() {
                     type="submit"
                     className="icon-action-btn compact-send-btn"
                     disabled={busy || readingFiles || !prompt.trim()}
-                    title={busy ? t("analyzing") : t("sendQuestion")}
-                    aria-label={busy ? t("analyzing") : t("sendQuestion")}
+                    title={t("sendQuestion")}
+                    aria-label={t("sendQuestion")}
                   >
                     <ControlIcon name="send" />
                   </button>

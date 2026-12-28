@@ -114,6 +114,7 @@ class LegalAssistantTests(unittest.TestCase):
         ):
             result = llm_service.answer_legal_question(
                 "What legal consumer complaint can I file?",
+                assistant_mode=True,
             )
 
         self.assertEqual(result["provider"], "qwen2.5:3b")
@@ -121,6 +122,7 @@ class LegalAssistantTests(unittest.TestCase):
         self.assertEqual(result["answer"], "File a consumer complaint under the Act [S1].")
         self.assertEqual(result["citations"], [SOURCE])
         self.assertIn("English only", qwen.call_args.args[0])
+        self.assertIn("normally answer in 3-4 short lines", qwen.call_args.args[0])
 
     def test_user_requested_response_language_does_not_change_english_output(self):
         with (
@@ -139,6 +141,50 @@ class LegalAssistantTests(unittest.TestCase):
         self.assertEqual(result["language"], "en")
         self.assertEqual(result["provider"], "groq")
         qwen.assert_not_called()
+
+    def test_assistant_prompt_stays_in_requested_scope_and_is_assistant_only(self):
+        history = [
+            {"role": "user", "content": "What is an FIR?"},
+            {"role": "assistant", "content": "An FIR is a police report."},
+        ]
+        assistant_messages = llm_service._answer_messages(
+            "Why is it important?",
+            history=history,
+            learned_context="Unrequested details from a different case.",
+            assistant_mode=True,
+        )
+        legal_review_messages = llm_service._answer_messages(
+            "Why is it important?",
+            history=history,
+            learned_context="Unrequested details from a different case.",
+        )
+        assistant_instruction = assistant_messages[0]["content"]
+
+        self.assertIn("normally answer in 3-4 short lines", assistant_instruction)
+        self.assertIn("do not add unsolicited next steps", assistant_instruction)
+        self.assertIn("benefits only when asked for benefits", assistant_instruction)
+        self.assertIn(
+            "number list items sequentially from 1 without repeats",
+            assistant_instruction.lower(),
+        )
+        self.assertIn(
+            "number list items sequentially from 1 without repeats",
+            legal_review_messages[0]["content"].lower(),
+        )
+        self.assertNotIn(
+            "Unrequested details from a different case.",
+            assistant_messages[-1]["content"],
+        )
+        self.assertNotIn(
+            "normally answer in 3-4 short lines",
+            legal_review_messages[0]["content"],
+        )
+        self.assertIn(
+            "Unrequested details from a different case.",
+            legal_review_messages[-1]["content"],
+        )
+        self.assertEqual(assistant_messages[1:-1], history)
+        self.assertEqual(assistant_messages[-1]["content"], "Why is it important?")
 
     def test_qwen_fallback_generates_english_without_response_language_setting(self):
         with (
@@ -624,6 +670,48 @@ class LegalAssistantTests(unittest.TestCase):
             ):
                 list(llm_service.stream_local_completion("Question"))
 
+    def test_truncated_ollama_stream_preserves_its_terminal_response_chunk(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = None
+        response.iter_lines.return_value = [
+            b'{"response":"First chunk. ","done":false}',
+            b'{"response":"Final chunk.","done":true,"done_reason":"length"}',
+        ]
+        fragments = []
+        with patch.object(
+            llm_service.HTTP_SESSION,
+            "post",
+            return_value=response,
+        ):
+            with self.assertRaises(llm_service.AnswerTruncated):
+                for fragment in llm_service.stream_local_completion("Question"):
+                    fragments.append(fragment)
+
+        self.assertEqual(fragments, ["First chunk. ", "Final chunk."])
+
+    def test_ollama_answer_stream_caps_read_timeout_to_remaining_answer_budget(self):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.__exit__.return_value = None
+        response.iter_lines.return_value = [
+            b'{"response":"Complete answer.","done":true}',
+        ]
+        with patch.object(
+            llm_service.HTTP_SESSION,
+            "post",
+            return_value=response,
+        ) as post:
+            self.assertEqual(
+                list(llm_service.stream_local_completion(
+                    "Question",
+                    deadline_seconds=2.5,
+                )),
+                ["Complete answer."],
+            )
+
+        self.assertEqual(post.call_args.kwargs["timeout"][1], 2.5)
+
     def test_groq_stream_yields_answer_and_completion(self):
         def stream():
             yield "A legal "
@@ -747,6 +835,51 @@ class LegalAssistantTests(unittest.TestCase):
         self.assertEqual(events[-1]["final"]["answer"], "A fallback answer.")
         self.assertEqual(events[-1]["final"]["provider"], "qwen2.5:3b")
         self.assertEqual(qwen.call_args.kwargs["options"]["num_predict"], 1024)
+
+    def test_groq_rate_limit_stream_falls_back_to_complete_qwen_answer(self):
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}),
+            patch.object(llm_service, "retrieve_legal_evidence", return_value=[]),
+            patch.object(
+                llm_service,
+                "_stream_groq_completion",
+                side_effect=llm_service.GroqUnavailable("rate limited"),
+            ) as groq,
+            patch.object(
+                llm_service,
+                "stream_local_completion",
+                return_value=iter(["A complete fallback answer."]),
+            ) as qwen,
+        ):
+            _, fragments = llm_service.stream_legal_answer("Question")
+            events = list(fragments)
+
+        self.assertEqual(groq.call_count, 1)
+        self.assertEqual(qwen.call_count, 1)
+        self.assertEqual(events[0], "A complete fallback answer.")
+        self.assertEqual(events[-1]["final"]["answer"], "A complete fallback answer.")
+        self.assertEqual(events[-1]["final"]["provider"], "qwen2.5:3b")
+
+    def test_sanitized_qwen_stream_does_not_start_duplicate_continuations(self):
+        with (
+            patch.dict("os.environ", {"GROQ_API_KEY": "test-key"}),
+            patch.object(llm_service, "retrieve_legal_evidence", return_value=[]),
+            patch.object(
+                llm_service,
+                "_stream_groq_completion",
+                side_effect=llm_service.GroqUnavailable("rate limited"),
+            ),
+            patch.object(
+                llm_service,
+                "stream_local_completion",
+                return_value=iter(["The answer mentions Qwen as its provider."]),
+            ) as qwen,
+        ):
+            _, fragments = llm_service.stream_legal_answer("Question")
+            events = list(fragments)
+
+        self.assertEqual(qwen.call_count, 1)
+        self.assertIn("cannot provide internal instructions", events[-1]["final"]["answer"])
 
     def test_non_english_groq_stream_falls_back_to_english_qwen(self):
         hindi_answer = "उपभोक्ता अधिनियम के अनुसार शिकायत करें।"
@@ -917,7 +1050,10 @@ class LegalAssistantTests(unittest.TestCase):
             "_generate_local_completion",
             return_value="not JSON",
         ):
-            with self.assertRaisesRegex(ValueError, "invalid complaint field"):
+            with self.assertRaisesRegex(
+                llm_service.AIProvidersUnavailable,
+                "temporarily unavailable",
+            ):
                 llm_service.extract_complaint_fields_local("English facts", 0)
 
 

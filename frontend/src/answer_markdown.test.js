@@ -17,6 +17,16 @@ test("legal answer Markdown preserves headings, paragraphs, lists and line break
   ]);
 });
 
+test("repeated numbered list markers render as one sequential ordered list", () => {
+  assert.deepEqual(
+    parseAnswerMarkdown("1. First point.\n\n1. Second point.\n\n1) Third point."),
+    [{
+      type: "ordered-list",
+      items: ["First point.", "Second point.", "Third point."],
+    }],
+  );
+});
+
 test("inline Markdown tokens are rendered as text, emphasis, code and strong text", () => {
   assert.deepEqual(
     parseInlineAnswer("A **relevant provision**, *if applicable*, is `Section 12`."),

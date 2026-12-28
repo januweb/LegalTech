@@ -137,28 +137,42 @@ export async function apiPostStream(path, body, onEvent, signal) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  const consumeFrame = (frame) => {
+    let eventName = "message";
+    const dataLines = [];
+    for (const line of frame.split(/\r\n|\r|\n/)) {
+      if (!line || line.startsWith(":")) continue;
+      const separator = line.indexOf(":");
+      const field = separator < 0 ? line : line.slice(0, separator);
+      const value = separator < 0 ? "" : line.slice(separator + 1).replace(/^ /, "");
+      if (field === "event") eventName = value;
+      if (field === "data") dataLines.push(value);
+    }
+    if (!dataLines.length) return;
+    let data;
+    try {
+      data = JSON.parse(dataLines.join("\n"));
+    } catch {
+      throw new ApiError("The AI stream returned invalid data.");
+    }
+    if (eventName === "error") {
+      throw new ApiError(data.message || "The AI request failed.");
+    }
+    onEvent(eventName, data);
+  };
   while (true) {
     const { done, value } = await reader.read();
     buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
     let separator;
-    while ((separator = buffer.indexOf("\n\n")) !== -1) {
-      const frame = buffer.slice(0, separator);
-      buffer = buffer.slice(separator + 2);
-      const eventName = frame.match(/^event:\s*(.+)$/m)?.[1];
-      const dataLine = frame.match(/^data:\s*(.+)$/m)?.[1];
-      if (!dataLine) continue;
-      let data;
-      try {
-        data = JSON.parse(dataLine);
-      } catch {
-        throw new ApiError("The AI stream returned invalid data.");
-      }
-      if (eventName === "error") {
-        throw new ApiError(data.message || "The AI request failed.");
-      }
-      onEvent(eventName, data);
+    while ((separator = /\r\n\r\n|\n\n|\r\r/.exec(buffer)) !== null) {
+      const frame = buffer.slice(0, separator.index);
+      buffer = buffer.slice(separator.index + separator[0].length);
+      consumeFrame(frame);
     }
-    if (done) break;
+    if (done) {
+      if (buffer.trim()) consumeFrame(buffer.trim());
+      break;
+    }
   }
 }
 

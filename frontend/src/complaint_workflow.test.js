@@ -11,6 +11,7 @@ import {
   evidenceTypeLabel,
   isLegalReviewComplete,
   isValidComplaintPdf,
+  legalReviewDisplayKey,
   legalReviewReducer,
   normalizeLegalReview,
   validateEvidenceFiles,
@@ -168,7 +169,12 @@ test("legal review completion requires an available provider result and final an
   assert.equal(normalized.legal_citations, citations);
   const completed = completeReview(1, normalized);
   assert.equal(isLegalReviewComplete(completed), true);
-  assert.equal(canContinueComplaintStep(3, completed), true);
+  assert.equal(canContinueComplaintStep(3, completed), false);
+  assert.equal(canContinueComplaintStep(3, completed, "stale-answer-key"), false);
+  assert.equal(
+    canContinueComplaintStep(3, completed, legalReviewDisplayKey(completed)),
+    true,
+  );
 });
 
 test("failed legal review preserves partial text and citations while retaining retry state", () => {
@@ -273,7 +279,11 @@ test("Groq success and streaming completion both enable progression from the fin
     legal_citations: [{ id: "S1", url: "https://example.gov/source" }],
   });
   assert.equal(groq.phase, "completed");
-  assert.equal(canContinueComplaintStep(3, groq), true);
+  assert.equal(canContinueComplaintStep(3, groq), false);
+  assert.equal(
+    canContinueComplaintStep(3, groq, legalReviewDisplayKey(groq)),
+    true,
+  );
 
   let streaming = legalReviewReducer(INITIAL_LEGAL_REVIEW_STATE, {
     type: "start",
@@ -298,11 +308,15 @@ test("Groq success and streaming completion both enable progression from the fin
   streaming = legalReviewReducer(streaming, {
     type: "complete",
     requestId: 2,
-    data: { analysis: { answer: "Streaming answer.", legal_ai_status: "generating" } },
+    data: { analysis: { answer: "Streaming answer.", legal_ai_status: "available" } },
     error: "Review failed.",
   });
   assert.equal(streaming.phase, "completed");
-  assert.equal(canContinueComplaintStep(3, streaming), true);
+  assert.equal(canContinueComplaintStep(3, streaming), false);
+  assert.equal(
+    canContinueComplaintStep(3, streaming, legalReviewDisplayKey(streaming)),
+    true,
+  );
   assert.deepEqual(streaming.result.analysis.legal_citations, [
     { id: "S2", url: "https://example.gov/actual-source" },
   ]);
@@ -337,7 +351,11 @@ test("final event can complete a streamed answer without repeating its content",
 
   assert.equal(state.phase, "completed");
   assert.equal(isLegalReviewComplete(state), true);
-  assert.equal(canContinueComplaintStep(3, state), true);
+  assert.equal(canContinueComplaintStep(3, state), false);
+  assert.equal(
+    canContinueComplaintStep(3, state, legalReviewDisplayKey(state)),
+    true,
+  );
   assert.equal(state.result.analysis.legal_review, "The completed streamed answer.");
   assert.deepEqual(state.result.analysis.legal_citations, [
     { id: "S4", url: "https://example.gov/final-source" },
@@ -366,6 +384,28 @@ test("failed final status cannot complete a prior streamed answer", () => {
     error: "Review failed.",
   });
 
+  test("generating final status cannot promote partial review text to complete", () => {
+    let state = legalReviewReducer(INITIAL_LEGAL_REVIEW_STATE, {
+      type: "start",
+      requestId: 22,
+    });
+    state = legalReviewReducer(state, {
+      type: "delta",
+      requestId: 22,
+      data: { text: "Partial answer." },
+    });
+    state = legalReviewReducer(state, {
+      type: "complete",
+      requestId: 22,
+      data: { legal_ai_status: "generating" },
+      error: "Review failed.",
+    });
+
+    assert.equal(state.phase, "failed");
+    assert.equal(isLegalReviewComplete(state), false);
+    assert.equal(canContinueComplaintStep(3, state), false);
+  });
+
   assert.equal(state.phase, "failed");
   assert.equal(isLegalReviewComplete(state), false);
   assert.equal(canContinueComplaintStep(3, state), false);
@@ -382,7 +422,18 @@ test("completed complaint answers render without restarting the typewriter", asy
     appSource.indexOf("// #COMPLAINT-PAGE-EXTRACTION"),
   );
   assert.match(markdownAnswer, /if \(!streaming && !animate\) \{/);
-  assert.match(analysisPanel, /animate=\{streaming\}/);
+  assert.match(markdownAnswer, /onDisplayStatus\?\.\(streamKey, Boolean\(text\)\)/);
+  assert.match(analysisPanel, /animate=\{animate\}/);
+  assert.match(analysisPanel, /onDisplayStatus=\{onDisplayStatus\}/);
+  assert.match(
+    appSource,
+    /isLegalReviewComplete\(reviewState\)\s*&&\s*displayedReviewKey === reviewDisplayKey/,
+  );
+  assert.match(
+    appSource,
+    /canContinueComplaintStep\(step, reviewState, displayedReviewKey\)/,
+  );
+  assert.match(appSource, /if \(!receivedDone\)\s*\{\s*throw new Error/);
 });
 
 test("Qwen fallback completion accepts absent optional metadata and citations", () => {
@@ -392,7 +443,11 @@ test("Qwen fallback completion accepts absent optional metadata and citations", 
   assert.equal(qwen.phase, "completed");
   assert.equal(qwen.result.analysis.legal_ai_status, "available");
   assert.deepEqual(qwen.result.analysis.legal_citations, []);
-  assert.equal(canContinueComplaintStep(3, qwen), true);
+  assert.equal(canContinueComplaintStep(3, qwen), false);
+  assert.equal(
+    canContinueComplaintStep(3, qwen, legalReviewDisplayKey(qwen)),
+    true,
+  );
 });
 
 test("failed, empty and partial reviews block progression and keep retry available", () => {
@@ -464,7 +519,11 @@ test("successful retry supersedes failure and stale responses cannot overwrite i
   assert.equal(state, completed);
   assert.equal(state.phase, "completed");
   assert.equal(state.result.analysis.legal_review, "Retry succeeded.");
-  assert.equal(canContinueComplaintStep(3, state), true);
+  assert.equal(canContinueComplaintStep(3, state), false);
+  assert.equal(
+    canContinueComplaintStep(3, state, legalReviewDisplayKey(state)),
+    true,
+  );
 });
 
 test("restored completed review remains available when navigating between steps", () => {
@@ -479,7 +538,11 @@ test("restored completed review remains available when navigating between steps"
   });
   assert.equal(restored.phase, "completed");
   assert.equal(isLegalReviewComplete(restored), true);
-  assert.equal(canContinueComplaintStep(3, restored), true);
+  assert.equal(canContinueComplaintStep(3, restored), false);
+  assert.equal(
+    canContinueComplaintStep(3, restored, legalReviewDisplayKey(restored)),
+    true,
+  );
   assert.equal(legalReviewReducer(restored, {
     type: "sources",
     requestId: 9,

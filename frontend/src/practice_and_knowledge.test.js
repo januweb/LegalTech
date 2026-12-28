@@ -214,12 +214,15 @@ test("Assistant history is portaled and supports all requested close paths", asy
   assert.match(assistantPage, /<CitationDetails citations=\{message\.citations\}/);
   assert.match(assistantPage, /accept="\.txt,\.md,text\/plain,text\/markdown"/);
   assert.match(assistantPage, /title=\{t\("attachTextDocuments"\)\}/);
-  assert.match(assistantPage, /aria-label=\{busy \? t\("analyzing"\) : t\("sendQuestion"\)\}/);
+  assert.match(assistantPage, /aria-label=\{t\("sendQuestion"\)\}/);
   assert.doesNotMatch(assistantPage, /<PageHeading|<Notice tone="info"/);
-  assert.doesNotMatch(
-    assistantPage.slice(assistantPage.indexOf("const loadConversations"), assistantPage.indexOf("useEffect(() => {\n    loadConversations")),
-    /selectConversation|setMessages/,
+  const assistantOpenEffect = assistantPage.slice(
+    assistantPage.indexOf("useEffect(() => {\n    loadConversations();"),
+    assistantPage.indexOf("useEffect(() => {\n    resizeComposer"),
   );
+  assert.match(assistantOpenEffect, /loadConversations\(\);/);
+  assert.match(assistantOpenEffect, /removeItem\("legaltech\.lastAssistantConversationId"\)/);
+  assert.doesNotMatch(assistantOpenEffect, /selectConversation/);
   const startNewChat = assistantPage.slice(
     assistantPage.indexOf("const startNewChat"),
     assistantPage.indexOf("const deleteConversation"),
@@ -227,6 +230,22 @@ test("Assistant history is portaled and supports all requested close paths", asy
   assert.match(startNewChat, /setCurrentConversationId\(null\)/);
   assert.match(startNewChat, /setMessages\(\[\]\)/);
   assert.doesNotMatch(startNewChat, /apiDelete|apiPost/);
+});
+
+test("AI Assistant shows only a spinner while generating", async () => {
+  const source = await appSource;
+  const assistantPage = source.slice(
+    source.indexOf("function AssistantPage()"),
+    source.indexOf("function KnowledgeTopicCard("),
+  );
+
+  assert.match(assistantPage, /assistant-generating-indicator/);
+  assert.match(assistantPage, /spinner assistant-generating-spinner/);
+  assert.match(assistantPage, /assistant-stop-btn assistant-stop-btn-icon/);
+  assert.doesNotMatch(
+    assistantPage,
+    /assistantReplyLoading|streaming-status-text|message\.analysis\?\.status|> Streaming</,
+  );
 });
 
 test("documents use compact download and confirmed trash icon actions", async () => {

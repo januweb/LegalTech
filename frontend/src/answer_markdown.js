@@ -48,7 +48,6 @@ export function parseAnswerMarkdown(markdown) {
     const line = rawLine.trim();
     if (!line) {
       flushParagraph();
-      flushList();
       continue;
     }
     if (/^(?:---+|___+|\*\*\*+)$/.test(line)) {

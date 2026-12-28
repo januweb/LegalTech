@@ -342,7 +342,7 @@ export const INITIAL_LEGAL_REVIEW_STATE = {
   error: "",
 };
 
-export function normalizeLegalReview(response, previous = {}, { finalEvent = false } = {}) {
+export function normalizeLegalReview(response, previous = {}) {
   if (!response || typeof response !== "object") return null;
   const candidates = [
     response.analysis,
@@ -364,9 +364,19 @@ export function normalizeLegalReview(response, previous = {}, { finalEvent = fal
     response.legal_ai_status,
     response.status,
   ].filter((status) => typeof status === "string").map((status) => status.toLowerCase());
+  const responseStatuses = [
+    response.legal_ai_status,
+    response.status,
+    response.analysis?.legal_ai_status,
+    response.analysis?.status,
+  ].filter((status) => typeof status === "string").map((status) => status.toLowerCase());
+  const hasSuccessfulFinalStatus = responseStatuses.some(
+    (status) => ["available", "success", "complete", "completed"].includes(status),
+  );
   if (
     statuses.some((status) => FAILED_REVIEW_STATUSES.has(status))
-    || (!finalEvent && statuses.includes("generating"))
+    || responseStatuses.includes("generating")
+    || (statuses.includes("generating") && !hasSuccessfulFinalStatus)
   ) {
     return null;
   }
@@ -403,6 +413,10 @@ export function isLegalReviewComplete(state) {
     && Boolean(normalizeLegalReview(state.result?.analysis));
 }
 
+export function legalReviewDisplayKey(state) {
+  return `${state?.requestId ?? ""}-${state?.result?.analysis?.answerRevision || 0}`;
+}
+
 export async function isValidComplaintPdf(pdf, blob) {
   if (
     !pdf
@@ -417,8 +431,11 @@ export async function isValidComplaintPdf(pdf, blob) {
   return (await blob.slice(0, 5).text()) === "%PDF-";
 }
 
-export function canContinueComplaintStep(step, reviewState) {
-  return step !== 3 || isLegalReviewComplete(reviewState);
+export function canContinueComplaintStep(step, reviewState, displayedReviewKey = "") {
+  return step !== 3 || (
+    isLegalReviewComplete(reviewState)
+    && displayedReviewKey === legalReviewDisplayKey(reviewState)
+  );
 }
 
 function reviewResult(analysis) {
@@ -533,7 +550,6 @@ export function legalReviewReducer(state, action) {
       const normalized = normalizeLegalReview(
         action.data,
         state.result?.analysis,
-        { finalEvent: true },
       );
       return normalized
         ? {

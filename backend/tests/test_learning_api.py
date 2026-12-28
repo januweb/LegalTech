@@ -382,6 +382,57 @@ class LearningApiTests(unittest.TestCase):
         self.assertIn("answer", refresh)
         self.assertIn("embedding", refresh)
 
+    def test_persisted_research_is_retrievable_after_learning_service_restart(self):
+        question = "What is the consumer remedy for a delayed refund?"
+        answer = {
+            "answer": "A consumer may pursue the available complaint process.",
+            "citations": [{
+                "title": "Consumer protection law",
+                "url": "https://example.gov/consumer",
+                "source": "Government",
+                "date": "2026-10-01",
+            }],
+            "grounded": True,
+        }
+        with unittest.mock.patch.object(
+            self.database.learning_records,
+            "update_one",
+        ) as persist:
+            store_research_instance(
+                self.database,
+                23,
+                "customer",
+                question,
+                answer,
+            )
+
+        query, update = persist.call_args.args[:2]
+        durable_record = {
+            **update["$setOnInsert"],
+            **update["$set"],
+        }
+        self.assertEqual(query, {"record_id": durable_record["record_id"]})
+
+        restarted_database = SimpleNamespace(
+            learning_records=LearningRecordCollection(),
+            learning_meta=Mock(),
+        )
+        restarted_database.learning_records.insert_one(durable_record)
+        with unittest.mock.patch(
+            "routes.learning._cached_embedding",
+            return_value=durable_record["embedding"],
+        ):
+            context = learning_context_for_user(
+                restarted_database,
+                Mock(),
+                23,
+                question,
+            )
+
+        self.assertIn(question, context)
+        self.assertIn(answer["answer"], context)
+        self.assertIn("private user-supplied context", context.lower())
+
     def test_embedding_cache_accepts_valid_local_model_dimensions(self):
         vector = [0.25, 0.5, 0.75]
         self.app.extensions["redis_client"].get.return_value = (
